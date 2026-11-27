@@ -275,12 +275,15 @@ func ensureVMFileRestoreRequiredSpecs(
 		Image:           image,
 		ImagePullPolicy: imagePullPolicy,
 		Command:         []string{"/manager"},
-		Args: []string{
+		// Pass the cluster TLS security profile (min version, ciphers, groups) down
+		// to the VM file restore controller so its metrics/webhook servers enforce
+		// the same profile. The operator resolves and watches the profile centrally.
+		Args: append([]string{
 			"--leader-elect",
 			"--health-probe-bind-address=:8081",
 			"--metrics-bind-address=:8443",
 			"--metrics-secure=true",
-		},
+		}, r.tlsProfileArgs()...),
 		Env: envVars,
 		Ports: []corev1.ContainerPort{
 			{
@@ -329,10 +332,14 @@ func ensureVMFileRestoreRequiredSpecs(
 		for index, container := range deploymentObject.Spec.Template.Spec.Containers {
 			if container.Name == "manager" {
 				// Update only dynamic fields that can change based on DPA configuration
-				// Static fields (Command, Args, Ports, SecurityContext, Probes) are left as-is
+				// or the cluster TLS profile. Static fields (Command, Ports,
+				// SecurityContext, Probes) are left as-is.
 				vmFileRestoreContainer := &deploymentObject.Spec.Template.Spec.Containers[index]
 				vmFileRestoreContainer.Image = image
 				vmFileRestoreContainer.ImagePullPolicy = imagePullPolicy
+				// Args carry the TLS profile flags, which change with the cluster
+				// profile, so they must be re-applied on update.
+				vmFileRestoreContainer.Args = containerSpec.Args
 				vmFileRestoreContainer.Env = envVars
 				vmFileRestoreContainer.Resources = resources
 				vmFileRestoreContainer.TerminationMessagePolicy = corev1.TerminationMessageFallbackToLogsOnError
