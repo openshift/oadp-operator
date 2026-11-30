@@ -18,7 +18,7 @@ Message: OwnNamespace InstallModeType not supported,
 
 The 1.6 operator remains running, but OLM leaves the Subscription, InstallPlan, and CSV state in a failed transition: the 1.6 CSV is `Replacing`, the 1.7 CSV is `Failed`, and the Subscription reports `ResolutionFailed` / `ConstraintsNotSatisfiable`.
 
-This confirms that the **primary 1.7 scope (AllNamespaces only) cannot be a straight in-place upgrade from a 1.6 OwnNamespace installation**. The dual-mode 1.7 alternative (`OwnNamespace` + `AllNamespaces`) remains the bridge; the AllNamespaces-only scope requires a migration path.
+This confirms that the **primary 1.7 scope (AllNamespaces only) cannot be a straight in-place upgrade from a 1.6 OwnNamespace installation**. The dual-mode 1.7 alternative (`OwnNamespace` + `AllNamespaces`) remains the bridge; the AllNamespaces-only scope requires a migration path. A follow-up dual-mode test confirmed the bridge: 1.6 `OwnNamespace` → 1.7 dual-mode upgrades cleanly, and the subsequent global OperatorGroup swap reaches AllNamespaces without a CSV failure.
 
 ## Test setup
 
@@ -115,6 +115,51 @@ clusterserviceversion/oadp-operator.v1.7.0
 OwnNamespace InstallModeType not supported, cannot configure to watch own namespace
 ```
 
+## Dual-mode 1.7 validation
+
+A second run used the same catalog mechanism but a **dual-mode** 1.7 bundle built from the same PR #2488 operator image, with the CSV's original install modes:
+
+```yaml
+installModes:
+- supported: true
+  type: OwnNamespace
+- supported: true
+  type: AllNamespaces
+```
+
+Starting from a clean 1.6.2 OwnNamespace installation, changing the Subscription channel to `stable-1.7-dual` succeeded under the existing namespaced OperatorGroup:
+
+- CSV `oadp-operator.v1.7.0` → `Succeeded`
+- CSV `oadp-operator.v1.6.2` → `Replaced`
+- Subscription: `stable-1.7-dual`, `AtLatestKnown`, `installedCSV=oadp-operator.v1.7.0`
+- OperatorGroup: still `targetNamespaces: [openshift-adp]`, `status.namespaces: [openshift-adp]`
+- Operator pod: running the 1.7 PR image
+- No `UnsupportedOperatorGroup`
+
+This validates the "safe superset" claim: adding `AllNamespaces` support to the CSV does not block the OwnNamespace upgrade.
+
+### OperatorGroup swap to AllNamespaces
+
+The namespaced OperatorGroup was then changed to a global OperatorGroup by removing `spec.targetNamespaces`. OLM:
+
+- updated the OperatorGroup to `status.namespaces: [""]`
+- rolled the controller-manager deployment to the empty `olm.targetNamespaces` annotation
+- briefly reported `ComponentUnhealthy` for the deployment annotation transition
+- completed the rollout; CSV `oadp-operator.v1.7.0` returned to `Succeeded`
+- started the operator with `WATCH_NAMESPACE=""` and `OPERATOR_NAMESPACE=openshift-adp`
+
+No CSV install-mode failure occurred. The transient `ComponentUnhealthy` condition cleared once the new pod became ready.
+
+### Result
+
+| Path | Result |
+|---|---|
+| 1.6 OwnNamespace → 1.7 AllNamespaces-only | **Fails** at OLM with `UnsupportedOperatorGroup` |
+| 1.6 OwnNamespace → 1.7 dual-mode | **Succeeds** under the existing OwnNamespace OperatorGroup |
+| 1.7 dual-mode OwnNamespace → global OperatorGroup | **Succeeds**; operator watches all namespaces |
+
+The dual-mode CSV is therefore a working bridge for existing 1.6 customers. The remaining product question is how the **AllNamespaces-only** 1.7 scope reaches existing 1.6 OwnNamespace installations without the failed transition described above.
+
 ## Core components at play
 
 | Component | Role in this failure |
@@ -158,7 +203,7 @@ OwnNamespace InstallModeType not supported, cannot configure to watch own namesp
 - Does swapping the OperatorGroup to `spec: {}` allow the failed 1.7 CSV/InstallPlan to recover, or must the CSV and InstallPlan be recreated?
 - Does deleting the orphaned 1.6.2 CSV clear `ConstraintsNotSatisfiable`? What is the availability impact while no CSV is installed?
 - Does a fresh 1.7 AllNamespaces install with a global OperatorGroup from the start work? (Expected: yes.)
-- Does the dual-mode 1.7 CSV upgrade 1.6 → 1.7 under OwnNamespace and then survive the OperatorGroup swap? (Expected: yes; verify.)
+- Does the dual-mode 1.7 CSV upgrade 1.6 → 1.7 under OwnNamespace and then survive the OperatorGroup swap? **Verified: yes** (see Dual-mode 1.7 validation above).
 
 ## Reproduction state to inspect
 

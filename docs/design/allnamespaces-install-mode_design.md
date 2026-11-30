@@ -446,7 +446,7 @@ The first scenario was verified by hand on a live cluster (2026-10-13, see [Vali
 
 These statements assume the dual-mode CSV (the alternative 1.7 scope). An AllNamespaces-only 1.7 requires the migration path tracked in the [OLMv1 Transition Timeline](olmv1-transition-timeline.md).
 
-> **Test evidence (2026-11-30):** A direct 1.6 `OwnNamespace` → 1.7 `AllNamespaces`-only channel switch fails at OLM with `UnsupportedOperatorGroup`; the 1.6 operator remains running, but the Subscription/CSV state is left inconsistent. See [AllNamespaces-only upgrade failure analysis](allnamespaces-upgrade-failure-analysis.md).
+> **Test evidence (2026-11-30):** A direct 1.6 `OwnNamespace` → 1.7 `AllNamespaces`-only channel switch fails at OLM with `UnsupportedOperatorGroup`; the 1.6 operator remains running, but the Subscription/CSV state is left inconsistent. See [AllNamespaces-only upgrade failure analysis](allnamespaces-upgrade-failure-analysis.md). A follow-up dual-mode test confirmed the bridge: 1.6 `OwnNamespace` → 1.7 dual-mode upgrades cleanly, and a subsequent global OperatorGroup swap reaches AllNamespaces without a CSV failure.
 
 - Upgrading from a prior OADP version (OwnNamespace-only CSV) to the version with this change is seamless.
 - Adding `AllNamespaces: true` is a safe superset change — OLM does not reject the upgrade.
