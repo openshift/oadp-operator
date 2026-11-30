@@ -28,9 +28,9 @@ To get started, you need to provide the following **required** environment varia
 | `TEST_UPGRADE` | Exclusively run upgrade tests. Need to first run `make catalog-test-upgrade`, if testing non production operator | `false` | false |
 | `TEST_CLI` | Exclusively run CLI-based backup/restore testing | `false` | false |
 | `SKIP_MUST_GATHER` | Skip running must-gather collection during E2E tests | `false` | false |
-| `MUST_GATHER_IMAGE` | Container image to use for must-gather collection via `oc adm must-gather` | `quay.io/konveyor/oadp-must-gather:latest` | false |
+| `MUST_GATHER_IMAGE` | Container image to use for must-gather collection via `oc adm must-gather` | `quay.io/konveyor/oadp-must-gather:oadp-1.7` | false |
 | `MUST_GATHER_REPO` | GitHub repo (e.g., `openshift/oadp-must-gather`) to build must-gather from source. Sets `MUST_GATHER_IMAGE` to a ttl.sh image automatically | - | false |
-| `MUST_GATHER_BRANCH` | Branch to use when building from `MUST_GATHER_REPO` | `oadp-dev` | false |
+| `MUST_GATHER_BRANCH` | Branch to use when building from `MUST_GATHER_REPO` | `oadp-1.7` | false |
 
 > **Note:**
 
@@ -315,7 +315,7 @@ Example Configuration: **launch.json**
 
 ```
 
-* The [e2e_suite_test.go](https://github.com/openshift/oadp-operator/blob/oadp-dev/tests/e2e/e2e_suite_test.go) file must be overridden with parameters specific to your environment and aws buckets.
+* The [e2e_suite_test.go](https://github.com/openshift/oadp-operator/blob/oadp-1.7/tests/e2e/e2e_suite_test.go) file must be overridden with parameters specific to your environment and aws buckets.
     * The critical parameters to change are under `func init()`:
         * cloud
         * settings

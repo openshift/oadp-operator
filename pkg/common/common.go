@@ -91,15 +91,15 @@ var DefaultRestoreResourcePriorities = types.Priorities{
 
 // Images
 const (
-	VeleroImage                  = "quay.io/konveyor/velero:latest"
-	OpenshiftPluginImage         = "quay.io/konveyor/openshift-velero-plugin:latest"
-	AWSPluginImage               = "quay.io/konveyor/velero-plugin-for-aws:latest"
-	LegacyAWSPluginImage         = "quay.io/konveyor/velero-plugin-for-legacy-aws:latest"
-	AzurePluginImage             = "quay.io/konveyor/velero-plugin-for-microsoft-azure:latest"
-	GCPPluginImage               = "quay.io/konveyor/velero-plugin-for-gcp:latest"
-	RegistryImage                = "quay.io/konveyor/registry:latest"
-	KubeVirtPluginImage          = "quay.io/konveyor/kubevirt-velero-plugin:latest"
-	KubeVirtDatamoverPluginImage = "quay.io/konveyor/kubevirt-datamover-plugin:latest"
+	VeleroImage                  = "quay.io/konveyor/velero:oadp-1.7"
+	OpenshiftPluginImage         = "quay.io/konveyor/openshift-velero-plugin:oadp-1.7"
+	AWSPluginImage               = "quay.io/konveyor/velero-plugin-for-aws:oadp-1.7"
+	LegacyAWSPluginImage         = "quay.io/konveyor/velero-plugin-for-legacy-aws:oadp-1.7"
+	AzurePluginImage             = "quay.io/konveyor/velero-plugin-for-microsoft-azure:oadp-1.7"
+	GCPPluginImage               = "quay.io/konveyor/velero-plugin-for-gcp:oadp-1.7"
+	RegistryImage                = "quay.io/konveyor/registry:oadp-1.7"
+	KubeVirtPluginImage          = "quay.io/konveyor/kubevirt-velero-plugin:oadp-1.7"
+	KubeVirtDatamoverPluginImage = "quay.io/konveyor/kubevirt-datamover-plugin:oadp-1.7"
 	HypershiftPluginImage        = "quay.io/redhat-user-workloads/ocp-art-tenant/oadp-hypershift-oadp-plugin-main:main"
 )
 

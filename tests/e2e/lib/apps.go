@@ -447,7 +447,7 @@ func GetNamespaceEventMessagesSince(c corev1client.CoreV1Interface, namespace st
 func RunMustGather(artifact_dir string, clusterClient client.Client) error {
 	mustGatherImage := os.Getenv("MUST_GATHER_IMAGE")
 	if mustGatherImage == "" {
-		mustGatherImage = "quay.io/konveyor/oadp-must-gather:latest"
+		mustGatherImage = "quay.io/konveyor/oadp-must-gather:oadp-1.7"
 	}
 
 	log.Printf("Running must-gather with image: %s", mustGatherImage)
