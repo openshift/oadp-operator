@@ -5,6 +5,11 @@ metadata:
     control-plane: controller-manager
   name: controller-manager-metrics-service
   namespace: system
+  annotations:
+    # The OpenShift service-ca operator generates a TLS cert/key (signed by the
+    # cluster service CA) into this secret, which the manager serves on :8443 so
+    # scrapers can verify the endpoint instead of using insecureSkipVerify.
+    service.beta.openshift.io/serving-cert-secret-name: openshift-adp-controller-manager-metrics-tls
 spec:
   ports:
   - name: https

@@ -327,7 +327,7 @@ metadata:
     features.operators.openshift.io/disconnected: "true"
     features.operators.openshift.io/fips-compliant: "true"
     features.operators.openshift.io/proxy-aware: "true"
-    features.operators.openshift.io/tls-profiles: "true"
+    features.operators.openshift.io/tls-profiles: "false"
     features.operators.openshift.io/token-auth-aws: "true"
     features.operators.openshift.io/token-auth-azure: "true"
     features.operators.openshift.io/token-auth-gcp: "true"
@@ -1605,6 +1605,9 @@ spec:
                   readOnly: true
                 - mountPath: /tmp
                   name: tmp-dir
+                - mountPath: /etc/metrics-tls
+                  name: metrics-tls
+                  readOnly: true
               securityContext:
                 runAsNonRoot: true
               serviceAccountName: openshift-adp-controller-manager
@@ -1619,6 +1622,9 @@ spec:
                       path: token
               - emptyDir: {}
                 name: tmp-dir
+              - name: metrics-tls
+                secret:
+                  secretName: openshift-adp-controller-manager-metrics-tls
       permissions:
       - rules:
         - apiGroups:

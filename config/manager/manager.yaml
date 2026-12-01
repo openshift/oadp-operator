@@ -59,6 +59,9 @@ spec:
               readOnly: true
             - mountPath: /tmp
               name: tmp-dir
+            - mountPath: /etc/metrics-tls
+              name: metrics-tls
+              readOnly: true
           env:
             - name: WATCH_NAMESPACE
               valueFrom:
@@ -158,4 +161,7 @@ spec:
                   audience: openshift
         - name: tmp-dir
           emptyDir: {}
+        - name: metrics-tls
+          secret:
+            secretName: openshift-adp-controller-manager-metrics-tls
       terminationGracePeriodSeconds: 10

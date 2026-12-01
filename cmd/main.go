@@ -216,6 +216,20 @@ func main() {
 		// built-in filter (SubjectAccessReview-based), replacing the previous
 		// kube-rbac-proxy sidecar.
 		metricsServerOptions.FilterProvider = filters.WithAuthenticationAndAuthorization
+		// Serve metrics with the OpenShift service-serving certificate (mounted
+		// from the service-ca-generated secret) when present, so scrapers can
+		// verify the endpoint instead of trusting a self-signed cert. Fall back to
+		// controller-runtime's self-signed cert if the mount is absent (e.g. the
+		// secret has not been provisioned yet, or off-cluster runs).
+		const metricsCertDir = "/etc/metrics-tls"
+		if _, statErr := os.Stat(metricsCertDir + "/tls.crt"); statErr == nil {
+			metricsServerOptions.CertDir = metricsCertDir
+			metricsServerOptions.CertName = "tls.crt"
+			metricsServerOptions.KeyName = "tls.key"
+		} else {
+			setupLog.Info("metrics serving certificate not found; using a self-signed cert",
+				"certDir", metricsCertDir)
+		}
 	}
 
 	mgr, err := ctrl.NewManager(kubeconf, ctrl.Options{
