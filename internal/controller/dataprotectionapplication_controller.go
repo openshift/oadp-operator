@@ -58,6 +58,12 @@ type DataProtectionApplicationReconciler struct {
 	EventRecorder     record.EventRecorder
 	dpa               *oadpv1alpha1.DataProtectionApplication
 	ClusterWideClient client.Client
+	// OperatorNamespace is the namespace the operator pod runs in. It is also
+	// where the DPA namespace allowlist ConfigMap is read from.
+	OperatorNamespace string
+	// AllNamespaces is true when the operator is installed with a global
+	// OperatorGroup (WATCH_NAMESPACE is empty, OLM's all-namespaces signal).
+	AllNamespaces bool
 }
 
 var debugMode = os.Getenv("DEBUG") == "true"
@@ -115,6 +121,35 @@ func (r *DataProtectionApplicationReconciler) Reconcile(ctx context.Context, req
 	// still lags behind a status write this controller (or another actor)
 	// already made to the object.
 	origDpa := r.dpa.DeepCopy()
+
+	// The allowlist is evaluated here rather than by restricting the manager
+	// cache: controller-runtime cache namespace scoping is static, while the
+	// allowlist must be editable at runtime. The ConfigMap watch in
+	// SetupWithManager re-enqueues DPAs whenever the list changes.
+	allowed, denialMessage, allowlistErr := r.isDPANamespaceAllowed(ctx, req.Namespace)
+	if allowlistErr != nil {
+		logger.Error(allowlistErr, "unable to evaluate DataProtectionApplication namespace allowlist")
+		return result, allowlistErr
+	}
+	if !allowed {
+		if apimeta.SetStatusCondition(&r.dpa.Status.Conditions, metav1.Condition{
+			Type:    oadpv1alpha1.ConditionReconciled,
+			Status:  metav1.ConditionFalse,
+			Reason:  oadpv1alpha1.ReconciledReasonNamespaceNotAllowed,
+			Message: denialMessage,
+		}) {
+			if r.EventRecorder != nil {
+				r.EventRecorder.Event(r.dpa, corev1.EventTypeWarning, oadpv1alpha1.ReconciledReasonNamespaceNotAllowed, denialMessage)
+			}
+			if err := r.Client.Status().Patch(ctx, r.dpa, client.MergeFrom(origDpa)); err != nil {
+				logger.Error(err, "unable to update DataProtectionApplication status after namespace allowlist denial")
+				return result, err
+			}
+		}
+		logger.V(1).Info("skipping DataProtectionApplication reconciliation: namespace is not allowed",
+			"namespace", req.Namespace, "message", denialMessage)
+		return result, nil
+	}
 
 	// set client to pkg/client for use in non-reconcile functions
 	oadpclient.SetClient(r.Client)
@@ -231,7 +266,7 @@ func dpaUsesCredentialsFile(dpa *oadpv1alpha1.DataProtectionApplication) bool {
 // do not overlap. Raising concurrency here requires making that sequence
 // atomic first (see https://github.com/openshift/oadp-operator/issues/2490 referenced on the check).
 func (r *DataProtectionApplicationReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	ctrlBuilder := ctrl.NewControllerManagedBy(mgr).
 		For(&oadpv1alpha1.DataProtectionApplication{}, builder.WithPredicates(veleroPredicate(r.Scheme))).
 		Owns(&appsv1.Deployment{}).
 		Owns(&velerov1.BackupStorageLocation{}).
@@ -246,8 +281,21 @@ func (r *DataProtectionApplicationReconciler) SetupWithManager(mgr ctrl.Manager)
 		Watches(&corev1.Secret{}, &labelHandler{}).
 		// Watches for user-created ConfigMaps referenced by DPA annotations
 		// (not owned by DPA, so Owns above does not cover them).
-		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(r.mapUnsupportedArgsConfigMap)).
-		Complete(r)
+		Watches(&corev1.ConfigMap{}, handler.EnqueueRequestsFromMapFunc(r.mapUnsupportedArgsConfigMap))
+
+	// In AllNamespaces mode, the set of namespaces allowed to reconcile DPAs
+	// can change at runtime through the allowlist ConfigMap. Re-enqueue every
+	// DPA when it changes so newly allowed namespaces start reconciling and
+	// removed namespaces update their status.
+	if r.AllNamespaces {
+		ctrlBuilder = ctrlBuilder.Watches(
+			&corev1.ConfigMap{},
+			handler.EnqueueRequestsFromMapFunc(r.mapDPANamespaceAllowlistConfigMap),
+			builder.WithPredicates(dpaNamespaceAllowlistConfigMapPredicate(r.OperatorNamespace)),
+		)
+	}
+
+	return ctrlBuilder.Complete(r)
 }
 
 // mapUnsupportedArgsConfigMap maps ConfigMap events to DPA reconcile requests

@@ -3,6 +3,7 @@ package e2e_test
 import (
 	"context"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -11,8 +12,11 @@ import (
 	operatorv1alpha1 "github.com/operator-framework/api/pkg/operators/v1alpha1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	oadpv1alpha1 "github.com/openshift/oadp-operator/api/v1alpha1"
+	"github.com/openshift/oadp-operator/pkg/common"
 	"github.com/openshift/oadp-operator/tests/e2e/lib"
 )
 
@@ -23,6 +27,29 @@ import (
 // TEST_ALLNAMESPACES=true.
 var _ = ginkgo.Describe("AllNamespaces install mode", ginkgo.Label("allnamespaces"), ginkgo.Ordered, func() {
 	ctx := context.Background()
+	tenantNamespace := namespace + "-tenant-e2e"
+	deniedNamespace := namespace + "-denied-e2e"
+
+	setAllowlist := func(namespaces ...string) {
+		err := lib.CreateOrUpdateConfigMap(kubernetesClientForSuiteRun, namespace, common.DPANamespaceAllowlistConfigMapName, map[string]string{
+			common.DPANamespaceAllowlistConfigMapKey: strings.Join(namespaces, ","),
+		})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	}
+
+	ginkgo.BeforeAll(func() {
+		// The operator namespace must be listed explicitly once the allowlist
+		// ConfigMap exists. The tenant namespace is used by the multi-tenant
+		// and denied-namespace specs below.
+		setAllowlist(namespace, tenantNamespace)
+	})
+
+	ginkgo.AfterAll(func() {
+		err := lib.DeleteConfigMap(kubernetesClientForSuiteRun, namespace, common.DPANamespaceAllowlistConfigMapName)
+		if err != nil && !apierrors.IsNotFound(err) {
+			log.Printf("failed to delete namespace allowlist ConfigMap: %v", err)
+		}
+	})
 
 	ginkgo.It("should run the operator under a global OperatorGroup", func() {
 		operatorGroupList := operatorv1.OperatorGroupList{}
@@ -99,8 +126,7 @@ var _ = ginkgo.Describe("AllNamespaces install mode", ginkgo.Label("allnamespace
 		gomega.Expect(operatorNamespaceEnv.ValueFrom.FieldRef.FieldPath).To(gomega.Equal("metadata.namespace"))
 	})
 
-	ginkgo.It("should reconcile a DPA in a second namespace (multi-tenant)", func() {
-		tenantNamespace := namespace + "-tenant-e2e"
+	ginkgo.It("should reconcile a DPA in a second namespace listed in the allowlist (multi-tenant)", func() {
 		err := lib.CreateNamespace(kubernetesClientForSuiteRun, tenantNamespace)
 		gomega.Expect(err).To(gomega.BeNil())
 
@@ -138,5 +164,64 @@ var _ = ginkgo.Describe("AllNamespaces install mode", ginkgo.Label("allnamespace
 				log.Printf("failed to delete tenant namespace %s: %v", tenantNamespace, err)
 			}
 		})
+	})
+
+	ginkgo.It("should deny a DPA in a namespace not listed in the allowlist and reconcile it after it is added", func() {
+		err := lib.CreateNamespace(kubernetesClientForSuiteRun, deniedNamespace)
+		gomega.Expect(err).To(gomega.BeNil())
+
+		bslCredFileData, err := lib.ReadFile(bslCredFile)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		err = lib.CreateCredentialsSecret(kubernetesClientForSuiteRun, bslCredFileData, deniedNamespace, bslSecretName)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+		deniedDpa := &lib.DpaCustomResource{
+			Name:                 "ts-" + instanceName + "-denied",
+			Namespace:            deniedNamespace,
+			Client:               runTimeClientForSuiteRun,
+			BSLSecretName:        bslSecretName,
+			BSLConfig:            dpaCR.BSLConfig,
+			BSLProvider:          dpaCR.BSLProvider,
+			BSLBucket:            dpaCR.BSLBucket,
+			BSLBucketPrefix:      dpaCR.BSLBucketPrefix + "-denied",
+			VeleroDefaultPlugins: dpaCR.VeleroDefaultPlugins,
+		}
+		err = deniedDpa.CreateOrUpdate(deniedDpa.Build(lib.KOPIA))
+		gomega.Expect(err).To(gomega.BeNil())
+
+		ginkgo.DeferCleanup(func() {
+			err := deniedDpa.Delete()
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Eventually(deniedDpa.IsDeleted(), time.Minute*3, time.Second*5).Should(gomega.BeTrue())
+			err = lib.DeleteNamespace(kubernetesClientForSuiteRun, deniedNamespace)
+			if err != nil && !apierrors.IsNotFound(err) {
+				log.Printf("failed to delete denied namespace %s: %v", deniedNamespace, err)
+			}
+		})
+
+		gomega.Eventually(deniedDpa.IsReconciledFalseWithReason(oadpv1alpha1.ReconciledReasonNamespaceNotAllowed, "not listed"),
+			time.Minute*2, time.Second*5).Should(gomega.BeTrue())
+
+		// The allowlist gate runs before ReconcileVeleroRBAC, so no
+		// namespace-scoped RBAC or Velero workloads may exist yet.
+		_, err = kubernetesClientForSuiteRun.CoreV1().ServiceAccounts(deniedNamespace).Get(ctx, common.Velero, metav1.GetOptions{})
+		gomega.Expect(apierrors.IsNotFound(err)).To(gomega.BeTrue(), "velero ServiceAccount should not exist in a denied namespace")
+		_, err = kubernetesClientForSuiteRun.RbacV1().ClusterRoleBindings().Get(ctx, "oadp-velero-"+deniedNamespace, metav1.GetOptions{})
+		gomega.Expect(apierrors.IsNotFound(err)).To(gomega.BeTrue(), "velero ClusterRoleBinding should not exist for a denied namespace")
+		_, err = kubernetesClientForSuiteRun.AppsV1().Deployments(deniedNamespace).Get(ctx, common.Velero, metav1.GetOptions{})
+		gomega.Expect(apierrors.IsNotFound(err)).To(gomega.BeTrue(), "velero Deployment should not exist in a denied namespace")
+
+		setAllowlist(namespace, tenantNamespace, deniedNamespace)
+		gomega.Eventually(deniedDpa.IsReconciledTrue(), time.Minute*5, time.Second*5).Should(gomega.BeTrue())
+		gomega.Eventually(deniedDpa.BSLsAreAvailable(), time.Minute*5, time.Second*10).Should(gomega.BeTrue())
+
+		setAllowlist(namespace, tenantNamespace)
+		gomega.Eventually(deniedDpa.IsReconciledFalseWithReason(oadpv1alpha1.ReconciledReasonNamespaceNotAllowed, "not listed"),
+			time.Minute*2, time.Second*5).Should(gomega.BeTrue())
+
+		// Removing a namespace from the allowlist is non-destructive: the
+		// existing Velero deployment stays in place.
+		_, err = kubernetesClientForSuiteRun.AppsV1().Deployments(deniedNamespace).Get(ctx, common.Velero, metav1.GetOptions{})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred(), "velero Deployment should remain after the namespace is removed from the allowlist")
 	})
 })

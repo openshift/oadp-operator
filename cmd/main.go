@@ -48,6 +48,7 @@ import (
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
@@ -57,6 +58,7 @@ import (
 	oadpv1alpha1 "github.com/openshift/oadp-operator/api/v1alpha1"
 	"github.com/openshift/oadp-operator/internal/controller"
 	pkgclient "github.com/openshift/oadp-operator/pkg/client"
+	"github.com/openshift/oadp-operator/pkg/common"
 	//+kubebuilder:scaffold:imports
 	"github.com/openshift/oadp-operator/pkg/credentials/stsflow"
 	"github.com/openshift/oadp-operator/pkg/leaderelection"
@@ -124,10 +126,15 @@ func main() {
 	// Get LeaderElection configs
 	leConfig := leaderelection.GetLeaderElectionConfig(kubeconf, enableLeaderElection)
 
-	watchNamespace, err := getWatchNamespace()
+	operatorNamespace, allNamespaces, err := getOperatorNamespace()
 	if err != nil {
-		setupLog.Error(err, "unable to get WatchNamespace, "+
-			"the manager will watch and manage resources in all namespaces")
+		setupLog.Error(err, "unable to determine the operator namespace and install mode")
+	}
+	setupLog.Info("resolved operator namespace and install mode",
+		"operatorNamespace", operatorNamespace, "allNamespaces", allNamespaces)
+	if allNamespaces {
+		setupLog.Info("AllNamespaces mode: DPA reconciliation is restricted to namespaces listed in the allowlist ConfigMap; only the operator namespace is allowed when the ConfigMap is absent",
+			"configMap", fmt.Sprintf("%s/%s", operatorNamespace, common.DPANamespaceAllowlistConfigMapName))
 	}
 
 	clientset, err := kubernetes.NewForConfig(kubeconf)
@@ -137,7 +144,7 @@ func main() {
 	}
 
 	// setting privileged pod security labels to operator ns
-	err = addPodSecurityPrivilegedLabels(watchNamespace, clientset)
+	err = addPodSecurityPrivilegedLabels(operatorNamespace, clientset)
 	if err != nil {
 		setupLog.Error(err, "error setting privileged pod security labels to operator namespace")
 		os.Exit(1)
@@ -179,7 +186,7 @@ func main() {
 		TLSOpts: tlsOpts,
 	})
 
-	mgr, err := ctrl.NewManager(kubeconf, ctrl.Options{
+	managerOptions := ctrl.Options{
 		Scheme: scheme,
 		Metrics: metricsserver.Options{
 			BindAddress:   metricsAddr,
@@ -201,13 +208,20 @@ func main() {
 		// duration, a crashed controller would block the new instance from acquiring
 		// leadership for ~4.5 minutes. See: https://issues.redhat.com/browse/OADP-7419
 		LeaderElectionReleaseOnCancel: true,
-		// Cache is intentionally not namespace-restricted: the manager watches
-		// DataProtectionApplication (and the resources it manages) across all
-		// namespaces, so one operator instance can reconcile one DPA per
-		// tenant namespace. watchNamespace is still used for the operator's
-		// own PSA labeling and CLI/VMDP setup, which remain scoped to the
-		// operator's own namespace.
-	})
+	}
+	if !allNamespaces && operatorNamespace != "" {
+		// OwnNamespace mode keeps the pre-AllNamespaces behavior: the manager
+		// only watches the operator's namespace. AllNamespaces mode leaves the
+		// cache cluster-wide and restricts DPA reconciliation through the
+		// namespace allowlist ConfigMap instead.
+		managerOptions.Cache = cache.Options{
+			DefaultNamespaces: map[string]cache.Config{
+				operatorNamespace: {},
+			},
+		}
+	}
+
+	mgr, err := ctrl.NewManager(kubeconf, managerOptions)
 	if err != nil {
 		setupLog.Error(err, "unable to start manager")
 		os.Exit(1)
@@ -276,6 +290,8 @@ func main() {
 		Scheme:            mgr.GetScheme(),
 		EventRecorder:     mgr.GetEventRecorderFor("DPA-controller"),
 		ClusterWideClient: uncachedClient,
+		OperatorNamespace: operatorNamespace,
+		AllNamespaces:     allNamespaces,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "DataProtectionApplication")
 		os.Exit(1)
@@ -304,8 +320,8 @@ func main() {
 	// Add CLI/VMDP download setup runnables.
 	// Skip when namespace-scoped mode is off or the ConsoleCLIDownload CRD
 	// is absent (clusters without Console capability, e.g. SNO).
-	if watchNamespace == "" {
-		setupLog.Info("Skipping CLI and VMDP download setup - watchNamespace not set")
+	if operatorNamespace == "" {
+		setupLog.Info("Skipping CLI and VMDP download setup - operator namespace not set")
 	} else if available, err := controller.IsConsoleCRDAvailable(mgr.GetRESTMapper(), setupLog); !available {
 		if err != nil {
 			setupLog.Error(err, "unable to check ConsoleCLIDownload CRD availability, skipping CLI/VMDP download setup")
@@ -313,18 +329,18 @@ func main() {
 	} else {
 		if err := mgr.Add(&controller.CLIDownloadSetup{
 			Client:            mgr.GetClient(),
-			Namespace:         watchNamespace,
+			Namespace:         operatorNamespace,
 			OperatorName:      "openshift-adp-controller-manager",
-			OperatorNamespace: watchNamespace,
+			OperatorNamespace: operatorNamespace,
 		}); err != nil {
 			setupLog.Error(err, "unable to add CLI download setup")
 			os.Exit(1)
 		}
 		if err := mgr.Add(&controller.VMDPDownloadSetup{
 			Client:            mgr.GetClient(),
-			Namespace:         watchNamespace,
+			Namespace:         operatorNamespace,
 			OperatorName:      "openshift-adp-controller-manager",
-			OperatorNamespace: watchNamespace,
+			OperatorNamespace: operatorNamespace,
 		}); err != nil {
 			setupLog.Error(err, "unable to add VMDP download setup")
 			os.Exit(1)
@@ -347,28 +363,30 @@ func main() {
 	}
 }
 
-// getWatchNamespace returns the operator's own namespace: where the operator
+// getOperatorNamespace returns the operator's own namespace: where the operator
 // pod runs, used for the operator's own-namespace setup (PSA labeling, CLI and
-// VMDP download assets). It is NOT the manager's watch scope — the cache is
-// intentionally not namespace-restricted, so DPAs in any namespace are
-// reconciled (multi-tenant DPA).
+// VMDP download assets) and for the DPA namespace allowlist ConfigMap. It also
+// reports whether the operator is installed in AllNamespaces mode.
+//
 // In OwnNamespace install mode, WATCH_NAMESPACE is set to the operator's
 // namespace by OLM. In AllNamespaces install mode, OLM sets WATCH_NAMESPACE to
-// "" (its signal for cluster-wide scope); since that empty value must not
-// narrow the watch scope, we fall back to OPERATOR_NAMESPACE, which is always
-// the pod's own namespace via the Kubernetes downward API.
-func getWatchNamespace() (string, error) {
-	ns, found := os.LookupEnv("WATCH_NAMESPACE")
+// "" (its all-namespaces signal); the operator's own namespace then comes from
+// OPERATOR_NAMESPACE, which is always the pod's namespace via the Kubernetes
+// downward API.
+func getOperatorNamespace() (string, bool, error) {
+	watchNamespace, found := os.LookupEnv("WATCH_NAMESPACE")
 	if !found {
-		return "", fmt.Errorf("WATCH_NAMESPACE must be set")
+		return "", false, fmt.Errorf("WATCH_NAMESPACE must be set")
 	}
-	if ns == "" {
-		ns, found = os.LookupEnv("OPERATOR_NAMESPACE")
-		if !found || ns == "" {
-			return "", fmt.Errorf("WATCH_NAMESPACE is empty (AllNamespaces mode) and OPERATOR_NAMESPACE is not set")
-		}
+	if watchNamespace != "" {
+		return watchNamespace, false, nil
 	}
-	return ns, nil
+
+	operatorNamespace, found := os.LookupEnv("OPERATOR_NAMESPACE")
+	if !found || operatorNamespace == "" {
+		return "", true, fmt.Errorf("WATCH_NAMESPACE is empty (AllNamespaces mode) and OPERATOR_NAMESPACE is not set")
+	}
+	return operatorNamespace, true, nil
 }
 
 // setting Pod security admission (PSA) labels to privileged in OADP operator namespace

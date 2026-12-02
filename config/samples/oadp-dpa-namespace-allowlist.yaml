@@ -1,0 +1,17 @@
+# Namespace allowlist for AllNamespaces install mode.
+#
+# Only namespaces listed under data.namespaces may reconcile a
+# DataProtectionApplication. The operator namespace is not implicit once this
+# ConfigMap exists; include it explicitly.
+#
+# This sample is not part of config/samples/kustomization.yaml and is not
+# applied automatically.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: oadp-dpa-namespace-allowlist
+  namespace: openshift-adp
+data:
+  namespaces: |
+    openshift-adp
+    tenant-a

@@ -28,12 +28,16 @@ To install CRDs and deploy the OADP operator to the `openshift-adp`
 $ make deploy-olm
 ```
 
-To install in AllNamespaces mode instead (global OperatorGroup; the operator
-reconciles DataProtectionApplications in all namespaces), run:
+To install in AllNamespaces mode instead (global OperatorGroup), run:
 
 ```
 $ make deploy-olm-allnamespaces
 ```
+
+In AllNamespaces mode, only the operator namespace may reconcile a
+DataProtectionApplication until the namespace allowlist ConfigMap is created.
+See [Restrict DPA Reconciliation to Specific Namespaces](../config/dpa_namespace_allowlist.md)
+and the sample at `config/samples/oadp-dpa-namespace-allowlist.yaml`.
 
 After testing, uninstall CRDs and undeploy the OADP operator from `openshift-adp` namespace, running
 ```

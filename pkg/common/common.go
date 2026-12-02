@@ -29,6 +29,14 @@ const (
 	NodeAgentConfigMapPrefix   = "node-agent-"
 	BackupRepoConfigMapPrefix  = "backup-repository-"
 	RepoMaintConfigMapPrefix   = "repository-maintenance-"
+
+	// DPANamespaceAllowlistConfigMapName is the name of the ConfigMap, in the
+	// operator's own namespace, that lists namespaces allowed to reconcile a
+	// DataProtectionApplication in AllNamespaces install mode.
+	DPANamespaceAllowlistConfigMapName = "oadp-dpa-namespace-allowlist"
+	// DPANamespaceAllowlistConfigMapKey is the ConfigMap key containing the
+	// comma-, newline-, or whitespace-separated namespace names.
+	DPANamespaceAllowlistConfigMapKey = "namespaces"
 )
 
 var DefaultRestoreResourcePriorities = types.Priorities{

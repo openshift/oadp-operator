@@ -19,6 +19,7 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -29,6 +30,88 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 )
+
+func TestGetOperatorNamespace(t *testing.T) {
+	stringPtr := func(value string) *string { return &value }
+	setOptionalEnv := func(t *testing.T, key string, value *string) {
+		t.Helper()
+		if value != nil {
+			t.Setenv(key, *value)
+			return
+		}
+		original, found := os.LookupEnv(key)
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatalf("unable to unset %s: %v", key, err)
+		}
+		t.Cleanup(func() {
+			if found {
+				_ = os.Setenv(key, original)
+				return
+			}
+			_ = os.Unsetenv(key)
+		})
+	}
+
+	tests := []struct {
+		name              string
+		watchNamespace    *string
+		operatorNamespace *string
+		wantNamespace     string
+		wantAllNamespaces bool
+		wantErr           bool
+	}{
+		{
+			name:              "OwnNamespace uses WATCH_NAMESPACE",
+			watchNamespace:    stringPtr("openshift-adp"),
+			operatorNamespace: stringPtr("ignored"),
+			wantNamespace:     "openshift-adp",
+			wantAllNamespaces: false,
+		},
+		{
+			name:              "AllNamespaces uses OPERATOR_NAMESPACE",
+			watchNamespace:    stringPtr(""),
+			operatorNamespace: stringPtr("openshift-adp"),
+			wantNamespace:     "openshift-adp",
+			wantAllNamespaces: true,
+		},
+		{
+			name:              "AllNamespaces requires OPERATOR_NAMESPACE",
+			watchNamespace:    stringPtr(""),
+			operatorNamespace: nil,
+			wantAllNamespaces: true,
+			wantErr:           true,
+		},
+		{
+			name:              "unset WATCH_NAMESPACE is an error",
+			watchNamespace:    nil,
+			operatorNamespace: stringPtr("openshift-adp"),
+			wantErr:           true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setOptionalEnv(t, "WATCH_NAMESPACE", tt.watchNamespace)
+			setOptionalEnv(t, "OPERATOR_NAMESPACE", tt.operatorNamespace)
+
+			namespace, allNamespaces, err := getOperatorNamespace()
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("getOperatorNamespace() expected an error")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("getOperatorNamespace() unexpected error: %v", err)
+			}
+			if namespace != tt.wantNamespace {
+				t.Errorf("getOperatorNamespace() namespace = %q, want %q", namespace, tt.wantNamespace)
+			}
+			if allNamespaces != tt.wantAllNamespaces {
+				t.Errorf("getOperatorNamespace() allNamespaces = %v, want %v", allNamespaces, tt.wantAllNamespaces)
+			}
+		})
+	}
+}
 
 // Tests that addPodSecurityPrivilegedLabels do not override the existing labels in OADP namespace
 func TestAddPodSecurityPrivilegedLabels(t *testing.T) {

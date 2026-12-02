@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"log"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
 	velero "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/utils/ptr"
@@ -333,6 +335,25 @@ func (v *DpaCustomResource) IsReconciledFalse(message string) wait.ConditionFunc
 			dpaStatus == metav1.ConditionFalse &&
 			dpaReason == oadpv1alpha1.ReconciledReasonError &&
 			dpaMessage == message, nil
+	}
+}
+
+// IsReconciledFalseWithReason waits for the DPA's Reconciled condition to be
+// False with the given reason and a message containing messageSubstring.
+func (v *DpaCustomResource) IsReconciledFalseWithReason(reason, messageSubstring string) wait.ConditionFunc {
+	return func() (bool, error) {
+		dpa, err := v.Get()
+		if err != nil {
+			return false, err
+		}
+		condition := apimeta.FindStatusCondition(dpa.Status.Conditions, oadpv1alpha1.ConditionReconciled)
+		if condition == nil {
+			return false, nil
+		}
+		log.Printf("DPA status is %s: %s, reason %s: %s", condition.Type, condition.Status, condition.Reason, condition.Message)
+		return condition.Status == metav1.ConditionFalse &&
+			condition.Reason == reason &&
+			strings.Contains(condition.Message, messageSubstring), nil
 	}
 }
 

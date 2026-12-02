@@ -32,6 +32,7 @@ import (
 const ConditionReconciled = "Reconciled"
 const ReconciledReasonComplete = "Complete"
 const ReconciledReasonError = "Error"
+const ReconciledReasonNamespaceNotAllowed = "NamespaceNotAllowed"
 const ReconcileCompleteMessage = "Reconcile complete"
 
 // Readiness Conditions

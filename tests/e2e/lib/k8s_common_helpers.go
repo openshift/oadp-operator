@@ -53,6 +53,38 @@ func DeleteNamespace(clientset *kubernetes.Clientset, namespace string) error {
 	return err
 }
 
+// CreateOrUpdateConfigMap creates a ConfigMap or replaces its data if it
+// already exists.
+func CreateOrUpdateConfigMap(clientset *kubernetes.Clientset, namespace, name string, data map[string]string) error {
+	configMap := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: namespace,
+		},
+		Data: data,
+	}
+	_, err := clientset.CoreV1().ConfigMaps(namespace).Create(context.Background(), configMap, metav1.CreateOptions{})
+	if !apierrors.IsAlreadyExists(err) {
+		return err
+	}
+	existing, err := clientset.CoreV1().ConfigMaps(namespace).Get(context.Background(), name, metav1.GetOptions{})
+	if err != nil {
+		return err
+	}
+	existing.Data = data
+	_, err = clientset.CoreV1().ConfigMaps(namespace).Update(context.Background(), existing, metav1.UpdateOptions{})
+	return err
+}
+
+// DeleteConfigMap deletes a ConfigMap, ignoring not-found errors.
+func DeleteConfigMap(clientset *kubernetes.Clientset, namespace, name string) error {
+	err := clientset.CoreV1().ConfigMaps(namespace).Delete(context.Background(), name, metav1.DeleteOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	return err
+}
+
 func IsNamespaceDeleted(clientset *kubernetes.Clientset, namespace string) wait.ConditionFunc {
 	return func() (bool, error) {
 		_, err := clientset.CoreV1().Namespaces().Get(context.Background(), namespace, metav1.GetOptions{})
