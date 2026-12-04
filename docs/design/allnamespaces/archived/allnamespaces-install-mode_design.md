@@ -1,5 +1,10 @@
 # Enable AllNamespaces Install Mode for OADP Operator
 
+> **Archived:** This design has been superseded by
+> [allnamespaces-multitenancy-design.md](../allnamespaces-multitenancy-design.md).
+> It is kept for historical context; parts of its OLMv1 analysis were later
+> corrected by the new design and the wiring document.
+
 ## Abstract
 
 - Enable `AllNamespaces` install mode alongside the existing `OwnNamespace` mode in a single CSV.
@@ -7,7 +12,7 @@
 
 > **Scope note:** This document originally proposed AllNamespaces install mode with runtime behavior unchanged (the operator would still watch only its own namespace). That scope has since expanded: implementing AllNamespaces install mode made cluster-wide watching straightforward enough that it was done as part of the same effort, so this document now also covers true multi-tenant DPA support. The original "watch only own namespace" framing is preserved below in Background/OLM context, but Goals, Non-Goals, Detailed Design, and Validation reflect the current, broader scope.
 
-> **Release scope (2026-11-20):** OADP 1.7's primary install-mode scope is AllNamespaces only. This design describes the dual-mode implementation (`OwnNamespace` + `AllNamespaces`), which is the possible alternative. Customer migration remains TBD. See the [OLMv1 Transition Timeline](olmv1-transition-timeline.md).
+> **Release scope (2026-11-20):** OADP 1.7's primary install-mode scope is AllNamespaces only. This design describes the dual-mode implementation (`OwnNamespace` + `AllNamespaces`), which is the possible alternative. Customer migration remains TBD. See the [OLMv1 Transition Timeline](../olmv1-transition-timeline.md).
 
 ## Background
 
@@ -88,9 +93,9 @@ Additionally, OLM requires every ServiceAccount declared in `clusterPermissions`
 
 OLMv1 does not *need* AllNamespaces — it removes the concept of install modes entirely. "AllNamespaces" is OLMv0 vocabulary: a CSV declaration that the operator tolerates a global OperatorGroup. OLMv1 deleted the OperatorGroup, and with it the mechanism that made scope a *choice*. Every extension installs cluster-scoped because nothing exists to select otherwise. (Namespaced installs were bolted back on as Tech Preview in OCP 4.19 — [OCPSTRAT-1711](https://issues.redhat.com/browse/OCPSTRAT-1711) — and are removed in OCP 5.1; see [Background](#olmv1--the-new-model).)
 
-See the [OLMv1 Transition Timeline](olmv1-transition-timeline.md) for the release-gated milestones and OADP's position in them.
+See the [OLMv1 Transition Timeline](../olmv1-transition-timeline.md) for the release-gated milestones and OADP's position in them.
 
-See [Install-Mode Wiring](install-mode-wiring.md) for the OwnNamespace, AllNamespaces, and OLMv1 component diagrams.
+See [Install-Mode Wiring](../install-mode-wiring.md) for the OwnNamespace, AllNamespaces, and OLMv1 component diagrams.
 
 The correct framing for this design: **OLMv1 imposes the AllNamespaces topology. This design lets OADP run that topology under OLMv0 today, so the eventual OLMv1 switch is a deployment-mechanics change rather than a runtime-behavior change.**
 
@@ -230,7 +235,7 @@ The RBAC `clusterPermissions` already granted cluster scope prior to Change 4 (v
 | Namespaced (OwnNamespace) | `openshift-adp` | `openshift-adp` | `openshift-adp` (from `WATCH_NAMESPACE`) |
 | Global (AllNamespaces) | `""` (empty — OLM's all-namespaces signal) | `openshift-adp` | `openshift-adp` (fallback to `OPERATOR_NAMESPACE`) |
 
-See [Install-Mode Wiring](install-mode-wiring.md) for the full component diagrams.
+See [Install-Mode Wiring](../install-mode-wiring.md) for the full component diagrams.
 
 ## Detailed Design
 
@@ -444,9 +449,9 @@ The first scenario was verified by hand on a live cluster (2026-10-13, see [Vali
 
 ## Upgrade Path
 
-These statements assume the dual-mode CSV (the alternative 1.7 scope). An AllNamespaces-only 1.7 requires the migration path tracked in the [OLMv1 Transition Timeline](olmv1-transition-timeline.md).
+These statements assume the dual-mode CSV (the alternative 1.7 scope). An AllNamespaces-only 1.7 requires the migration path tracked in the [OLMv1 Transition Timeline](../olmv1-transition-timeline.md).
 
-> **Test evidence (2026-11-30):** A direct 1.6 `OwnNamespace` → 1.7 `AllNamespaces`-only channel switch fails at OLM with `UnsupportedOperatorGroup`; the 1.6 operator remains running, but the Subscription/CSV state is left inconsistent. See [AllNamespaces-only upgrade failure analysis](allnamespaces-upgrade-failure-analysis.md). A follow-up dual-mode test confirmed the bridge: 1.6 `OwnNamespace` → 1.7 dual-mode upgrades cleanly, and a subsequent global OperatorGroup swap reaches AllNamespaces without a CSV failure.
+> **Test evidence (2026-11-30):** A direct 1.6 `OwnNamespace` → 1.7 `AllNamespaces`-only channel switch fails at OLM with `UnsupportedOperatorGroup`; the 1.6 operator remains running, but the Subscription/CSV state is left inconsistent. See [AllNamespaces-only upgrade failure analysis](../upgrade-failure-analysis.md). A follow-up dual-mode test confirmed the bridge: 1.6 `OwnNamespace` → 1.7 dual-mode upgrades cleanly, and a subsequent global OperatorGroup swap reaches AllNamespaces without a CSV failure.
 
 - Upgrading from a prior OADP version (OwnNamespace-only CSV) to the version with this change is seamless.
 - Adding `AllNamespaces: true` is a safe superset change — OLM does not reject the upgrade.
@@ -491,7 +496,7 @@ Rejected:
 
 ## Open Issues
 
-1. **Target OADP release**: OADP 1.7 is the target for the AllNamespaces feature. Whether 1.7 ships AllNamespaces-only (primary) or dual-mode (alternative) is tracked in the [OLMv1 Transition Timeline](olmv1-transition-timeline.md).
+1. **Target OADP release**: OADP 1.7 is the target for the AllNamespaces feature. Whether 1.7 ships AllNamespaces-only (primary) or dual-mode (alternative) is tracked in the [OLMv1 Transition Timeline](../olmv1-transition-timeline.md).
 2. **Where should multi-tenant DPAs live?** The current implementation puts each DPA in its tenant's namespace (self-serve model: a tenant with DPA-create RBAC in their namespace manages their own backups). The alternative — all DPAs in the operator's namespace with a spec field naming the target namespace for Velero (admin-managed model) — simplifies the watch scope (Change 4 would become optional) but removes tenant self-service and adds a cross-namespace ownership question. Note this choice is orthogonal to the RBAC work: Velero's isolation boundary is the namespace (each Velero instance watches all Backups/BSLs in its own namespace, so two isolated Veleros cannot share one), so *any* multi-tenant design places Velero workloads — and therefore the `velero` SA and its RBAC — in tenant namespaces. Change 5 and the `escalate`/`bind` grant are required either way. Decided for now: keep DPAs in tenant namespaces; revisit if the self-serve model proves wrong for the customer base.
 
 ## Validation
@@ -575,7 +580,7 @@ Note on running the envtest suite locally: `make envtest` + `bin/setup-envtest u
 
 ### Future: Deprecating OwnNamespace
 
-The 1.7 install-mode scope is tracked in the [OLMv1 Transition Timeline](olmv1-transition-timeline.md). The primary scope is AllNamespaces only; the dual-mode CSV described in this design is the possible alternative. The migration path for existing OwnNamespace customers remains TBD. Open questions, not yet resolved:
+The 1.7 install-mode scope is tracked in the [OLMv1 Transition Timeline](../olmv1-transition-timeline.md). The primary scope is AllNamespaces only; the dual-mode CSV described in this design is the possible alternative. The migration path for existing OwnNamespace customers remains TBD. Open questions, not yet resolved:
 
 - **Two-stage deprecation, mirroring prior OADP precedent.** OADP has twice shipped a soft-deprecation release (log warning via `log.V(-1).Info(...)` + `EventRecorder` warning event) ahead of a later hard-rejection release — restic → nodeAgent, and VSM/Volsync → Velero's built-in datamover (see `9ce4670a`). The same two-stage shape (warn on `OwnNamespace` for N releases, then reject it in `ValidateDataProtectionCR`) is the natural candidate here, but the actual timeline and release targets are undecided.
 - **How OLM behaves when a new CSV's `installModes` narrows.** Confirmed: OLM fails the new CSV with `UnsupportedOperatorGroup` while the existing OperatorGroup selects a mode the CSV no longer supports. The failure is non-terminal; changing the OperatorGroup to a supported configuration moves the CSV back to pending. The remaining work is validating the upgrade and InstallPlan recovery sequence, not whether OLM rejects the mismatch.

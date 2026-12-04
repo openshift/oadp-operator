@@ -1,7 +1,8 @@
 # AllNamespaces-only 1.7 upgrade failure analysis
 
-**Status:** Test report, 2026-11-30  
-**Related:** [AllNamespaces install mode design](allnamespaces-install-mode_design.md), [OLMv1 transition timeline](olmv1-transition-timeline.md)
+**Status:** Test report, 2026-11-30; updated 2026-12-04
+
+**Related:** [AllNamespaces install mode and multi-tenant DPA support](allnamespaces-multitenancy-design.md), [OLMv1 transition timeline](olmv1-transition-timeline.md)
 
 ## Summary
 
@@ -18,7 +19,7 @@ Message: OwnNamespace InstallModeType not supported,
 
 The 1.6 operator remains running, but OLM leaves the Subscription, InstallPlan, and CSV state in a failed transition: the 1.6 CSV is `Replacing`, the 1.7 CSV is `Failed`, and the Subscription reports `ResolutionFailed` / `ConstraintsNotSatisfiable`.
 
-This confirms that the **primary 1.7 scope (AllNamespaces only) cannot be a straight in-place upgrade from a 1.6 OwnNamespace installation**. The dual-mode 1.7 alternative (`OwnNamespace` + `AllNamespaces`) remains the bridge; the AllNamespaces-only scope requires a migration path. A follow-up dual-mode test confirmed the bridge: 1.6 `OwnNamespace` → 1.7 dual-mode upgrades cleanly, and the subsequent global OperatorGroup swap reaches AllNamespaces without a CSV failure.
+This confirms that an **AllNamespaces-only 1.7 CSV cannot be a straight in-place upgrade from a 1.6 OwnNamespace installation**. OADP 1.7 therefore ships the dual-mode CSV (`OwnNamespace` + `AllNamespaces`). The AllNamespaces-only path is rejected for 1.7. A follow-up dual-mode test confirmed the bridge: 1.6 `OwnNamespace` → 1.7 dual-mode upgrades cleanly, and the subsequent global OperatorGroup swap reaches AllNamespaces without a CSV failure.
 
 ## Test setup
 
@@ -28,7 +29,7 @@ This confirms that the **primary 1.7 scope (AllNamespaces only) cannot be a stra
   - `stable-1.6` → `oadp-operator.v1.6.2` (`OwnNamespace` only)
   - `stable-1.7` → `oadp-operator.v1.7.0` (`AllNamespaces` only, `replaces: oadp-operator.v1.6.2`)
 - The 1.5.9 and 1.6.2 bundles were built from the `oadp-1.5` and `oadp-1.6` branches.
-- The 1.7.0 operator image was built from the code in PR [#2488](https://github.com/openshift/oadp-operator/pull/2488). The CSV `installModes` were adjusted for the primary scope:
+- The 1.7.0 operator image was built from the code in PR [#2488](https://github.com/openshift/oadp-operator/pull/2488). The CSV `installModes` were adjusted to simulate an AllNamespaces-only 1.7 CSV:
 
 ```yaml
 installModes:
@@ -42,7 +43,7 @@ installModes:
   type: AllNamespaces
 ```
 
-> This is a primary-scope test artifact, not a released 1.7 build. It exercises the OLM migration behavior, not a supported product artifact.
+> This is an AllNamespaces-only test artifact, not a released 1.7 build. It exercises the OLM migration behavior, not a supported product artifact.
 
 - No `DataProtectionApplication` or backup/restore was created. The test isolates operator/CSV install and upgrade state.
 - The install and channel changes were performed through the OpenShift web console.
@@ -158,7 +159,7 @@ No CSV install-mode failure occurred. The transient `ComponentUnhealthy` conditi
 | 1.6 OwnNamespace → 1.7 dual-mode | **Succeeds** under the existing OwnNamespace OperatorGroup |
 | 1.7 dual-mode OwnNamespace → global OperatorGroup | **Succeeds**; operator watches all namespaces |
 
-The dual-mode CSV is therefore a working bridge for existing 1.6 customers. The remaining product question is how the **AllNamespaces-only** 1.7 scope reaches existing 1.6 OwnNamespace installations without the failed transition described above.
+The dual-mode CSV is therefore the shipped 1.7 path for existing 1.6 customers. The AllNamespaces-only path is not used in 1.7; it remains relevant only if that scope is revisited in a future release.
 
 ## Core components at play
 
@@ -189,8 +190,8 @@ The dual-mode CSV is therefore a working bridge for existing 1.6 customers. The 
 
 ## Implications for the 1.7 scope
 
-- **AllNamespaces-only 1.7 cannot be a drop-in upgrade from 1.6 OwnNamespace.** The 1.7 primary scope needs an explicit migration story before release.
-- **Dual-mode 1.7 (`OwnNamespace` + `AllNamespaces`) remains the safe bridge.** The 1.6 → 1.7 upgrade can complete under the existing OwnNamespace OperatorGroup, then the OperatorGroup can be swapped to global (`spec: {}`) for AllNamespaces. This is the “safe superset” behavior described in the design.
+- **AllNamespaces-only 1.7 cannot be a drop-in upgrade from 1.6 OwnNamespace.** OADP 1.7 therefore ships the dual-mode CSV.
+- **Dual-mode 1.7 (`OwnNamespace` + `AllNamespaces`) is the bridge.** The 1.6 → 1.7 upgrade can complete under the existing OwnNamespace OperatorGroup, then the OperatorGroup can be swapped to global (`spec: {}`) for AllNamespaces. This is the “safe superset” behavior described in the design.
 - **The migration runbook must cover the OLM state, not only the OperatorGroup.** It needs to address:
   1. How to move from a namespaced OperatorGroup to a global one.
   2. What happens to the failed 1.7 CSV and InstallPlan; whether they recover or must be recreated.
@@ -199,6 +200,8 @@ The dual-mode CSV is therefore a working bridge for existing 1.6 customers. The 
   5. Whether the supported path is an OperatorGroup swap, a Subscription/CSV recreation, or an uninstall/reinstall.
 
 ## Open questions / next experiments
+
+These apply to the rejected AllNamespaces-only path unless noted otherwise.
 
 - Does swapping the OperatorGroup to `spec: {}` allow the failed 1.7 CSV/InstallPlan to recover, or must the CSV and InstallPlan be recreated?
 - Does deleting the orphaned 1.6.2 CSV clear `ConstraintsNotSatisfiable`? What is the availability impact while no CSV is installed?

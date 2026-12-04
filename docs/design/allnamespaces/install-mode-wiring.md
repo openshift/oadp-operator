@@ -1,9 +1,10 @@
 # OADP Install-Mode Wiring
 
-_Status: Draft — 2026-11-20_
+_Status: Draft — 2026-12-04_
 
 This document shows how OLM, the OperatorGroup, the CSV, ServiceAccounts, RBAC, the operator manager cache, DataProtectionApplications (DPAs), and Velero fit together in each install mode.
 It is a public-safe reference; customer migration mechanics and release timelines are out of scope.
+See [AllNamespaces install mode and multi-tenant DPA support](allnamespaces-multitenancy-design.md) for the design decisions this wiring supports.
 
 ## Legend
 
@@ -68,10 +69,11 @@ It is a public-safe reference; customer migration mechanics and release timeline
 Notes:
 
 - OwnNamespace scopes the manager cache and the CSV `permissions` RoleBindings.
-- `clusterPermissions` remains cluster-scoped in both install modes.
+- `permissions` creates install-namespace Roles/RoleBindings.
+- `clusterPermissions` creates cluster-scoped ClusterRoles/ClusterRoleBindings in both install modes.
 - The CSV is not copied to tenant namespaces.
 - The CSV box shows the mode selected by the OperatorGroup. A dual-mode CSV also declares `AllNamespaces: true`; the OperatorGroup determines the active mode.
-- The diagram assumes the manager cache is gated to `watchNamespace`. If the cache is unconditional, DPAs in `tenant-a` are visible to the manager even under OwnNamespace.
+- The manager cache is gated to the operator namespace in OwnNamespace mode. DPAs in tenant namespaces are neither watched nor reconciled.
 
 ## AllNamespaces
 
@@ -93,7 +95,8 @@ Notes:
 |                                            +------------------+   +------------------+
 |                                                                   | Manager cache    |
 |  +-- CLUSTER-SCOPED RBAC -------------------------------------+   | watch:           |
-|  | CSV.permissions -> ClusterRole + CRB (promoted)            |   |   all namespaces |
+|  | CSV.permissions -> lifted ClusterRole + CRB                |   |   all namespaces |
+|  |   (install-ns Roles/RoleBindings remain)                   |   |                  |
 |  | CSV.clusterPermissions -> ClusterRole + CRB                |   +--------+---------+
 |  |   -> operator SA: openshift-adp-controller-manager         |            |
 |  |   -> velero SA:   openshift-adp/velero                     |            |
@@ -125,7 +128,8 @@ Notes:
 |                                                                            |
 |  +-- NAMESPACE tenant-a --------------------------------------------------+
 |  | DPA: tenant-dpa [ns]                                                   |
-|  |   -> now in the manager cache (all namespaces)                         |
+|  |   -> in the manager cache (all namespaces today; the design may scope   |
+|  |      this cache to the tenant allowlist)                               |
 |  |   -> Velero SA + RBAC created in tenant-a by the operator              |
 |  +------------------------------------------------------------------------+
 |                                                                            |
@@ -133,9 +137,9 @@ Notes:
 |  - WATCH_NAMESPACE="" is OLM's all-namespaces signal.                      |
 |  - OPERATOR_NAMESPACE=openshift-adp still drives PSA/CLI/VMDP setup.       |
 |  - OLM creates SAs only in openshift-adp; tenant SAs are operator-created. |
+|  - The tenant allowlist gates which namespaces may reconcile.              |
 |  - OLMv0 aggregate admin/edit/view roles can permit DPA creation by users  |
-|    in other namespaces; restrict DPA-create RBAC if self-service is not    |
-|    desired.                                                                |
+|    in other namespaces; the allowlist is the operator-side control.        |
 |                                                                            |
 +----------------------------------------------------------------------------+
 ```
@@ -145,29 +149,32 @@ Notes:
 - `WATCH_NAMESPACE=""` is OLM's all-namespaces signal.
 - `OPERATOR_NAMESPACE=openshift-adp` still drives PSA labeling and CLI/VMDP setup.
 - The CSV box shows the dual-mode bridge. An AllNamespaces-only CSV sets `OwnNamespace: false`; the runtime wiring is otherwise the same.
-- OLM creates the CSV-declared ServiceAccounts only in `openshift-adp`; the operator creates the `velero` ServiceAccount in each tenant namespace.
-- OLMv0 promotes CSV `permissions` to ClusterRoles/ClusterRoleBindings.
-- OLMv0's aggregated `admin`/`edit`/`view` ClusterRoles can allow users in other namespaces to create DPAs. Restrict DPA-create RBAC if self-service is not intended.
+- OLM creates the CSV-declared ServiceAccounts only in `openshift-adp`; the operator creates tenant workload SAs on demand.
+- kubevirt-datamover uses the `velero` ServiceAccount. NAC and VMFR use their own ServiceAccounts and need their own tenant SAs and stable ClusterRoles.
+- OLMv0 creates install-namespace Roles/RoleBindings from CSV `permissions` and cluster-scoped ClusterRoles/CRBs from `clusterPermissions`.
+- In AllNamespaces mode, OLM lifts each `permissions` Role/RoleBinding to a same-named ClusterRole/CRB while leaving the install-namespace Role/RoleBinding in place.
+- OLMv0's aggregated `admin`/`edit`/`view` ClusterRoles can allow users in other namespaces to create DPAs. The tenant allowlist decides whether the operator reconciles them.
+- The manager cache may be scoped to the tenant allowlist. Cache scope is a separate design decision; see the main design document.
 
 ## OLMv1
 
 ```text
-+-- OLMv1 - ClusterExtension, no install modes --------------------------------+
++-- OLMv1 - ClusterExtension, cluster-scoped ----------------------------------+
 |                                                                            |
 |  CONTROL PLANE (OLMv1 install time)                                        |
 |                                                                            |
 |  +----------------+   +----------------+   +------------------+   +------------------+
 |  | ClusterCatalog |-->| ClusterExtension|-->| Bundle CSV       |-->| Operator         |
-|  | [cluster]      |   | [cluster]      |   | (inert metadata) |   | Deployment [ns]  |
-|  |                |   | spec.namespace:|   | only install.    |   | WATCH_NAMESPACE= |
-|  |                |   |   openshift-adp|   | spec.deployments |   |   unset/empty    |
-|  |                |   | serviceAccount:|   | is rendered      |   | OPERATOR_NS=     |
-|  |                |   |   deprecated   |   | installModes /   |   |   openshift-adp  |
-|  |                |   |   ignored      |   | permissions are  |   +--------+---------+
-|  |                |   | source: Catalog|   | ignored          |            |
+|  | [cluster]      |   | [cluster]      |   | (rendered)       |   | Deployment [ns]  |
+|  |                |   | spec.namespace:|   | installModes     |   | WATCH_NAMESPACE= |
+|  |                |   |   openshift-adp|   | validated        |   |   ""             |
+|  |                |   | serviceAccount:|   | permissions /    |   | OPERATOR_NS=     |
+|  |                |   |   deprecated   |   | clusterPerms ->  |   |   openshift-adp  |
+|  |                |   |   ignored      |   | RBAC             |   +--------+---------+
+|  |                |   | source: Catalog|   | SAs in install ns|            |
 |  +----------------+   +----------------+   +------------------+            v
 |                                                                   +------------------+
-|  +-- NO OPERATORGROUP / NO INSTALLMODES -----------------------+   | Manager cache    |
+|  +-- NO OPERATORGROUP ------------------------------------------+   | Manager cache    |
 |  | OLMv1 operator-controller uses its own cluster-admin SA.    |   | watch:           |
 |  | ClusterExtension is cluster-scoped.                         |   |   all namespaces |
 |  | spec.namespace is the install namespace, not a watch scope. |   +--------+---------+
@@ -188,27 +195,29 @@ Notes:
 |        | [ns: openshift-  |                                      | [ns: tenant-a]   |
 |        |      adp]        |                                      |                  |
 |        | SA: velero       |                                      | SA: velero       |
-|        | (operator-       |                                      | (operator-       |
-|        |  created)        |                                      |  created)        |
-|        | VELERO_NS=       |                                      | VELERO_NS=       |
-|        |   openshift-adp  |                                      |   tenant-a       |
-|        | watch: Backups / |                                      | watch: Backups / |
-|        | Restores / BSLs  |                                      | Restores / BSLs  |
+|        | (OLM-created)    |                                      | (operator-       |
+|        | VELERO_NS=       |                                      |  created)        |
+|        |   openshift-adp  |                                      | VELERO_NS=       |
+|        | watch: Backups / |                                      |   tenant-a       |
+|        | Restores / BSLs  |                                      | watch: Backups / |
+|        |                  |                                      | Restores / BSLs  |
 |        +------------------+                                      +------------------+
 |                                                                            |
-|  +-- OPERATOR-MANAGED WORKLOAD RBAC --------------------------------------+
-|  | SA velero [ns: each DPA namespace]                                     |
-|  | ClusterRole oadp-velero [cluster]                                      |
-|  | ClusterRoleBinding oadp-velero-<DPA namespace> [cluster]               |
-|  |   -> velero SA [ns: <DPA namespace>]                                   |
+|  +-- OPERATOR-MANAGED TENANT WORKLOAD RBAC -------------------------------+
+|  | SA velero [ns: each tenant DPA namespace]                               |
+|  | ClusterRole oadp-velero [cluster]                                       |
+|  | ClusterRoleBinding oadp-velero-<tenant namespace> [cluster]             |
+|  |   -> velero SA [ns: <tenant namespace>]                                 |
 |  +------------------------------------------------------------------------+
 |                                                                            |
 |  +-- OLMv1 NOTES ---------------------------------------------------------+
-|  | No OperatorGroup, no installModes, no CSV-generated RBAC.              |
-|  | No OLM-created workload SAs; the operator must create them.            |
-|  | Uninstall is cascading: deleting the ClusterExtension removes          |
-|  | deployments, RBAC, CRDs, and their CRs. Use --cascade=orphan to retain |
-|  | CRDs and data. PSA labels are not managed by OLMv1.                    |
+|  | No OperatorGroup and no user-selectable install mode.                   |
+|  | CSV installModes are still validated; AllNamespaces support is required.|
+|  | CSV permissions/clusterPermissions are rendered into RBAC.              |
+|  | CSV-declared SAs are created in the install namespace only.             |
+|  | OLMv1 sets olm.targetNamespaces; AllNamespaces resolves to "".          |
+|  | Uninstall is cascading; use --cascade=orphan to retain CRDs and data.   |
+|  | PSA labels are not managed by OLMv1.                                    |
 |  +------------------------------------------------------------------------+
 |                                                                            |
 +----------------------------------------------------------------------------+
@@ -216,13 +225,22 @@ Notes:
 
 Notes:
 
-- OLMv1 has no OperatorGroup and no install-mode selection.
-- `ClusterExtension` is cluster-scoped; `spec.namespace` is the install namespace, not a watch scope.
-- `spec.serviceAccount` is deprecated and ignored; OLMv1 uses its own cluster-admin ServiceAccount.
-- The operator Deployment's ServiceAccount comes from the CSV deployment spec; OLMv1 does not generate RBAC from the CSV.
-- The bundle CSV is inert metadata: only `install.spec.deployments` is rendered; `installModes`, `permissions`, and `clusterPermissions` are ignored.
-- The operator must create the `velero` ServiceAccount and RBAC in each DPA namespace.
-- Uninstall follows Kubernetes cascading deletion. Use `oc delete clusterextension <name> --cascade=orphan` to retain CRDs and data.
+- OLMv1 has no OperatorGroup and no user-selectable install mode. The CSV's
+  `installModes` are still validated; AllNamespaces support is required unless
+  the namespaced Tech Preview is enabled.
+- `ClusterExtension` is cluster-scoped; `spec.namespace` is the install
+  namespace, not a watch scope.
+- `spec.serviceAccount` is deprecated and ignored. OLMv1's operator-controller
+  uses its own cluster-admin ServiceAccount for install operations.
+- The workload ServiceAccount comes from the CSV deployment spec. OLMv1
+  renders the CSV `permissions`/`clusterPermissions` into RBAC and binds it to
+  that ServiceAccount.
+- OLMv1 creates the CSV-declared ServiceAccounts in the install namespace only.
+  Tenant-namespace SAs are operator-created.
+- OLMv1 sets `olm.targetNamespaces` on the Deployment; AllNamespaces resolves
+  to `""`, not unset.
+- Uninstall follows Kubernetes cascading deletion. Use
+  `oc delete clusterextension <name> --cascade=orphan` to retain CRDs and data.
 - PSA labels are not managed by OLMv1; the operator must handle them explicitly.
 
 ## Comparison
@@ -230,17 +248,20 @@ Notes:
 | Aspect | OwnNamespace | AllNamespaces | OLMv1 |
 |---|---|---|---|
 | OperatorGroup | namespaced target | global (`spec: {}`) | none |
-| installModes | `OwnNamespace: true` | `AllNamespaces: true` | none |
-| `WATCH_NAMESPACE` | `openshift-adp` | `""` | unset/empty |
-| Manager cache | `openshift-adp` | all namespaces | all namespaces |
-| OLM-created SAs | all in `openshift-adp` | only `openshift-adp` | none from CSV; operator-managed |
-| CSV RBAC | `permissions` + `clusterPermissions` | `permissions` promoted | ignored |
+| installModes | `OwnNamespace: true` | `AllNamespaces: true` | validated; AllNamespaces required |
+| `WATCH_NAMESPACE` | `openshift-adp` | `""` | `""` |
+| Manager cache | `openshift-adp` | all namespaces today; allowlist-scoped per design | all namespaces; allowlist still applies |
+| OLM-created SAs | all in `openshift-adp` | only `openshift-adp` | only `openshift-adp` from CSV |
+| CSV RBAC | `permissions` Roles/RBs + `clusterPermissions` CRs/CRBs | same, plus lifted `permissions` CRs/CRBs | rendered; `permissions` lifted in AllNamespaces |
 | CSV copies | none | every namespace | not applicable |
 | Uninstall | OLMv0 | OLMv0 | cascading deletion |
 
 ## References
 
+- [AllNamespaces install mode and multi-tenant DPA support](allnamespaces-multitenancy-design.md)
 - [OLM OperatorGroup design](https://github.com/operator-framework/operator-lifecycle-manager/blob/master/doc/design/operatorgroups.md)
 - [OLM OperatorGroup documentation](https://olm.operatorframework.io/docs/concepts/crds/operatorgroup)
 - [OLMv1 design decisions](https://operator-framework.github.io/operator-controller/project/olmv1_design_decisions/)
 - [OLMv1 limitations](https://operator-framework.github.io/operator-controller/project/olmv1_limitations/)
+- [operator-controller registry+v1 renderers (release-5.2)](https://github.com/openshift/operator-framework-operator-controller/blob/release-5.2/internal/operator-controller/rukpak/render/registryv1/generators/generators.go)
+- [operator-controller bundle provider (release-5.2)](https://github.com/openshift/operator-framework-operator-controller/blob/release-5.2/internal/operator-controller/applier/provider.go)
