@@ -31,6 +31,7 @@ import (
 	routev1 "github.com/openshift/api/route/v1"
 	security "github.com/openshift/api/security/v1"
 	tlspkg "github.com/openshift/controller-runtime-common/pkg/tls"
+	libgocrypto "github.com/openshift/library-go/pkg/crypto"
 	monitor "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	velerov1 "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
 	appsv1 "k8s.io/api/apps/v1"
@@ -425,10 +426,13 @@ func resolveClusterTLSProfile(ctx context.Context, c client.Client) (func(*tls.C
 		setupLog.Error(err, "unable to fetch APIServer TLS profile, falling back to Intermediate")
 		profileSpec = *configv1.TLSProfiles[configv1.TLSProfileIntermediateType]
 	}
-	tlsOpt, unsupported, err := tlspkg.NewTLSConfigFromProfile(profileSpec)
-	if err != nil {
+	// Validate the minimum TLS version string before building the config:
+	// NewTLSConfigFromProfile parses it with TLSVersionOrDie, which panics on an
+	// unrecognized value. Fail closed with a clear error instead of panicking.
+	if _, err := libgocrypto.TLSVersion(string(profileSpec.MinTLSVersion)); err != nil {
 		return nil, profileSpec, fmt.Errorf("build TLS config from cluster profile: %w", err)
 	}
+	tlsOpt, unsupported := tlspkg.NewTLSConfigFromProfile(profileSpec)
 	if len(unsupported) > 0 {
 		setupLog.Info("cluster TLS profile contains entries unsupported by Go; they will be ignored", "unsupported", unsupported)
 	}
@@ -442,6 +446,13 @@ func resolveClusterTLSProfile(ctx context.Context, c client.Client) (func(*tls.C
 	tlsOpt(probe)
 	if probe.MinVersion < tls.VersionTLS13 && len(profileSpec.Ciphers) > 0 && len(probe.CipherSuites) == 0 {
 		return nil, profileSpec, fmt.Errorf("cluster TLS profile lists ciphers but none are supported by Go; refusing to fall back to default ciphers (unsupported: %v)", unsupported)
+	}
+
+	// Same fail-closed guard for groups: if the profile lists groups but none map
+	// to a Go curve, CurvePreferences stays unset and Go falls back to its default
+	// groups, potentially negotiating curves the profile did not approve.
+	if len(profileSpec.Groups) > 0 && len(probe.CurvePreferences) == 0 {
+		return nil, profileSpec, fmt.Errorf("cluster TLS profile lists groups but none are supported by Go; refusing to fall back to default groups (unsupported: %v)", unsupported)
 	}
 
 	return tlsOpt, profileSpec, nil

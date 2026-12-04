@@ -498,32 +498,122 @@ func TestResolveClusterTLSProfile(t *testing.T) {
 	}
 }
 
-// TestResolveClusterTLSProfile_RejectsAllUnsupportedCiphers ensures the operator
-// fails closed (rather than silently serving Go's default ciphers) when a custom
-// profile below TLS 1.3 lists only cipher names Go does not support.
-func TestResolveClusterTLSProfile_RejectsAllUnsupportedCiphers(t *testing.T) {
+// TestResolveClusterTLSProfile_EnforcesGroups proves the profile's groups are
+// actually enforced (in order), not just that Go's default ML-KEM happens to be
+// present: a Custom profile that omits ML-KEM must NOT leave X25519MLKEM768 in the
+// negotiated curves, and an ordered list must be honored exactly.
+func TestResolveClusterTLSProfile_EnforcesGroups(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := configv1.AddToScheme(scheme); err != nil {
 		t.Fatalf("add configv1 to scheme: %v", err)
 	}
 
-	apiServer := &configv1.APIServer{
-		ObjectMeta: metav1.ObjectMeta{Name: "cluster"},
-		Spec: configv1.APIServerSpec{
-			TLSSecurityProfile: &configv1.TLSSecurityProfile{
-				Type: configv1.TLSProfileCustomType,
-				Custom: &configv1.CustomTLSProfile{
-					TLSProfileSpec: configv1.TLSProfileSpec{
-						MinTLSVersion: configv1.VersionTLS12,
-						Ciphers:       []string{"NOT-A-REAL-CIPHER"},
+	tests := []struct {
+		name   string
+		groups []configv1.TLSGroup
+		want   []tls.CurveID
+	}{
+		{
+			name:   "groups without ML-KEM yield only P-256",
+			groups: []configv1.TLSGroup{"secp256r1"},
+			want:   []tls.CurveID{tls.CurveP256},
+		},
+		{
+			name:   "ordered groups are honored exactly",
+			groups: []configv1.TLSGroup{"X25519MLKEM768", "X25519", "secp256r1"},
+			want:   []tls.CurveID{tls.X25519MLKEM768, tls.X25519, tls.CurveP256},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			apiServer := &configv1.APIServer{
+				ObjectMeta: metav1.ObjectMeta{Name: "cluster"},
+				Spec: configv1.APIServerSpec{
+					TLSSecurityProfile: &configv1.TLSSecurityProfile{
+						Type: configv1.TLSProfileCustomType,
+						Custom: &configv1.CustomTLSProfile{
+							TLSProfileSpec: configv1.TLSProfileSpec{
+								MinTLSVersion: configv1.VersionTLS12,
+								Ciphers:       []string{"ECDHE-RSA-AES128-GCM-SHA256"},
+								Groups:        tt.groups,
+							},
+						},
 					},
 				},
+			}
+			c := crfake.NewClientBuilder().WithScheme(scheme).WithObjects(apiServer).Build()
+
+			opt, _, err := resolveClusterTLSProfile(context.Background(), c)
+			if err != nil {
+				t.Fatalf("resolveClusterTLSProfile returned error: %v", err)
+			}
+			cfg := &tls.Config{}
+			opt(cfg)
+
+			if len(cfg.CurvePreferences) != len(tt.want) {
+				t.Fatalf("CurvePreferences = %v, want %v", cfg.CurvePreferences, tt.want)
+			}
+			for i := range tt.want {
+				if cfg.CurvePreferences[i] != tt.want[i] {
+					t.Errorf("CurvePreferences = %v, want %v", cfg.CurvePreferences, tt.want)
+					break
+				}
+			}
+		})
+	}
+}
+
+// TestResolveClusterTLSProfile_FailsClosed ensures the operator returns an error
+// (rather than silently serving Go's default ciphers/groups, or panicking inside
+// NewTLSConfigFromProfile's TLSVersionOrDie) when a Custom profile is invalid or
+// lists ciphers/groups none of which Go supports.
+func TestResolveClusterTLSProfile_FailsClosed(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := configv1.AddToScheme(scheme); err != nil {
+		t.Fatalf("add configv1 to scheme: %v", err)
+	}
+
+	tests := []struct {
+		name string
+		spec configv1.TLSProfileSpec
+	}{
+		{
+			name: "invalid minimum version",
+			spec: configv1.TLSProfileSpec{MinTLSVersion: configv1.TLSProtocolVersion("VersionTLS99")},
+		},
+		{
+			name: "ciphers all unsupported by Go below TLS 1.3",
+			spec: configv1.TLSProfileSpec{
+				MinTLSVersion: configv1.VersionTLS12,
+				Ciphers:       []string{"NOT-A-REAL-CIPHER"},
+			},
+		},
+		{
+			name: "groups all unsupported by Go",
+			spec: configv1.TLSProfileSpec{
+				MinTLSVersion: configv1.VersionTLS13,
+				Groups:        []configv1.TLSGroup{"NOT-A-REAL-GROUP"},
 			},
 		},
 	}
-	c := crfake.NewClientBuilder().WithScheme(scheme).WithObjects(apiServer).Build()
 
-	if _, _, err := resolveClusterTLSProfile(context.Background(), c); err == nil {
-		t.Fatal("expected an error when all configured ciphers are unsupported, got nil")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			apiServer := &configv1.APIServer{
+				ObjectMeta: metav1.ObjectMeta{Name: "cluster"},
+				Spec: configv1.APIServerSpec{
+					TLSSecurityProfile: &configv1.TLSSecurityProfile{
+						Type:   configv1.TLSProfileCustomType,
+						Custom: &configv1.CustomTLSProfile{TLSProfileSpec: tt.spec},
+					},
+				},
+			}
+			c := crfake.NewClientBuilder().WithScheme(scheme).WithObjects(apiServer).Build()
+
+			if _, _, err := resolveClusterTLSProfile(context.Background(), c); err == nil {
+				t.Fatal("expected an error, got nil")
+			}
+		})
 	}
 }
