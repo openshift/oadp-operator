@@ -1,0 +1,819 @@
+# AllNamespaces install mode and multi-tenant DPA support
+
+**Status:** Proposed for OADP 1.7
+
+**Audience:** OADP engineers
+
+**Supersedes:** [archived/allnamespaces-install-mode_design.md](archived/allnamespaces-install-mode_design.md)
+
+## 1. Summary
+
+OADP 1.7 ships a dual-mode ClusterServiceVersion (CSV): `OwnNamespace` and
+`AllNamespaces` remain available in the same bundle. OwnNamespace behavior is
+unchanged. AllNamespaces lets one operator instance reconcile
+`DataProtectionApplication` (DPA) resources in multiple tenant namespaces.
+
+AllNamespaces is controlled by a cluster-admin-managed tenant namespace
+allowlist. The allowlist decides which tenant DPAs may reconcile, which
+per-DPA workload identities and RBAC the operator creates, and which
+namespaces the manager cache needs to watch.
+
+This document explains why dual-mode is required, what changes for OADP, how
+per-DPA workload identity and RBAC work, how the allowlist gates
+reconciliation, how the cache can be scoped to the allowlist, and where the
+remaining gaps are.
+
+This is not the OLMv1 transition plan, the migration runbook, or the
+implementation status report. See [OLMv1 Transition Timeline](olmv1-transition-timeline.md),
+[Install-Mode Wiring](install-mode-wiring.md), and
+[Upgrade Failure Analysis](upgrade-failure-analysis.md) for those details.
+
+## 2. Quick vocabulary
+
+These six terms are enough to start. The full glossary is in
+[Appendix A](#appendix-a-glossary).
+
+| Term | Meaning |
+|---|---|
+| **OLM-owned vs operator-owned** | OLM owns the CSV-created SAs and RBAC, in both install-namespace and cluster scope. OADP owns tenant-namespace SAs and CRBs. |
+| **Install namespace / operator namespace** | Where the operator, CSV, and install-namespace SAs live. In OADP this is `openshift-adp`; the names are interchangeable in this document. |
+| **Tenant namespace** | An allowlisted namespace, other than the install namespace, where a tenant DPA and its workloads run. |
+| **DPA** | `DataProtectionApplication`; the OADP custom resource that requests workloads in a namespace. |
+| **Per-DPA workload / singleton operand** | A workload created for one DPA. A singleton operand may exist only once across the cluster. |
+| **Allowlist** | Cluster-admin-controlled list of tenant namespaces. The operator namespace is implicit. |
+
+## 3. Why dual-mode
+
+### 3.1 Today: OwnNamespace
+
+OADP is installed through OLM with `OwnNamespace`. OLM creates the CSV-declared
+ServiceAccounts only in the operator's install namespace, and creates RBAC in
+both install-namespace and cluster scope. The operator watches that namespace,
+and each DPA deploys Velero, NodeAgent, and any optional operands into the same
+namespace.
+
+This model gives every customer one operator namespace. Running OADP for
+several tenants means installing the operator several times, which OLMv1's
+default cluster-scoped model does not support.
+
+### 3.2 What AllNamespaces adds
+
+`AllNamespaces` lets one OADP operator reconcile DPAs in tenant namespaces.
+Each DPA still deploys its own Velero and NodeAgent in its own namespace. That
+is the multi-tenant model: one operator, one DPA per tenant namespace, and one
+Velero per DPA.
+
+The operator namespace remains the install namespace. It is not the same thing
+as the set of namespaces the operator reconciles.
+
+### 3.3 Why not AllNamespaces-only in 1.7
+
+An AllNamespaces-only 1.7 CSV cannot upgrade a 1.6 OwnNamespace installation.
+The existing namespaced OperatorGroup is incompatible with the new CSV's
+install modes, so OLM fails the upgrade with `UnsupportedOperatorGroup` and
+leaves the Subscription, InstallPlan, and CSV in a failed transition.
+
+Dual-mode avoids that. A 1.6 customer upgrades to the 1.7 dual-mode CSV under
+the existing OwnNamespace OperatorGroup, then switches the OperatorGroup to
+global on 1.7. The eventual move to OLMv1 is a separate transition.
+
+The failure analysis documents the tested upgrade paths and the remaining
+recovery questions.
+
+### 3.4 Version evolution
+
+OADP 1.5 introduced NAC and had no VM File Restore. OADP 1.6 added VM File
+Restore and expanded Velero/operator RBAC for VM and KubeVirt operations. OADP
+1.7 adds dual-mode install, `OPERATOR_NAMESPACE`, the missing NAC
+`permissions` entry, and the operator RBAC needed to manage per-DPA workload
+ClusterRoles/CRBs. AllNamespaces does not add new permission rules; it changes
+which RBAC objects OLM creates and binds.
+
+## 4. Requirements and constraints
+
+### 4.1 OLM creates workload identities only in the install namespace
+
+OLM creates the CSV-declared ServiceAccounts only in the operator's install
+namespace. It does not create tenant-namespace ServiceAccounts.
+
+That is the central constraint behind this design:
+
+- A tenant DPA's Velero and NodeAgent run in the tenant namespace.
+- Velero, NodeAgent, and kubevirt-datamover use the `velero` ServiceAccount.
+- Non-Admin Controller and VM File Restore use their own ServiceAccounts.
+- Those ServiceAccounts and their cluster-scoped RBAC do not exist in tenant
+  namespaces unless OADP creates them.
+
+### 4.2 OLM creates RBAC in two scopes
+
+OLM creates RBAC from two different CSV sections:
+
+- `permissions` produces install-namespace Roles/RoleBindings.
+- `clusterPermissions` produces cluster-scoped ClusterRoles/CRBs.
+
+In AllNamespaces mode, OLM also lifts each `permissions` Role/RoleBinding to a
+same-named ClusterRole/CRB, while leaving the install-namespace
+Role/RoleBinding in place.
+
+OLM does not create tenant-namespace SAs or RBAC.
+
+| Object | OwnNamespace | AllNamespaces |
+|---|---|---|
+| CSV-declared SAs | install namespace | install namespace |
+| `permissions` Roles/RoleBindings | install namespace | install namespace |
+| `clusterPermissions` ClusterRoles/CRBs | yes | yes |
+| `permissions` lifted ClusterRoles/CRBs | no | yes |
+| CSV copies | no | every namespace |
+| Tenant-namespace SAs/RBAC | no | no |
+
+**OLM-created RBAC is not tenant RBAC.** Tenant identities and bindings are
+OADP's responsibility.
+
+### 4.3 OLMv1 constraints that shape this design
+
+- OLMv1 operator-controller installs with its own cluster-admin
+  ServiceAccount. `ClusterExtension.spec.serviceAccount` is deprecated and
+  ignored.
+- OLMv1 still validates the CSV's `installModes`; the bundle must declare
+  AllNamespaces support.
+- OLMv1 still renders CSV `permissions` and `clusterPermissions` and creates
+  the CSV-declared ServiceAccounts in the install namespace.
+- OLMv1 sets `olm.targetNamespaces` on the operator Deployment. In
+  AllNamespaces this resolves to `""`, not unset.
+- OLMv1 is cluster-scoped. The tenant allowlist and cache-scope problem remain.
+
+The detailed component and RBAC model is in
+[Install-Mode Wiring](install-mode-wiring.md).
+
+### 4.4 Scope
+
+In scope:
+
+- Dual-mode CSV.
+- Operator namespace resolution.
+- Per-DPA workload ServiceAccounts and RBAC.
+- Tenant namespace allowlist.
+- Manager cache scoping.
+- Cluster-wide singleton operands.
+- Upgrade path from 1.6 OwnNamespace to 1.7 AllNamespaces.
+- Security and known gaps.
+
+Out of scope:
+
+- OLMv1 migration mechanics.
+- Per-tenant PSA labeling, CLI/VMDP asset setup, or resource quotas.
+- Automatic migration of existing OwnNamespace installations.
+- Admission-time rejection of DPAs outside the allowlist.
+
+## 5. Entities and flow
+
+### 5.1 Entities
+
+| Entity | Scope | Created by | Owned by | Purpose |
+|---|---|---|---|---|
+| OperatorGroup | Install namespace | Admin | OLM/user | Selects install mode |
+| Subscription | Install namespace | Admin | OLM/user | Requests the CSV |
+| InstallPlan | Install namespace | OLM | OLM | Resolves the CSV install |
+| CSV | Install namespace | OLM | OLM | Declares install modes, SAs, RBAC, deployment |
+| Operator Deployment | Install namespace | OLM | OLM | Runs the controller manager |
+| Install-ns SAs | Install namespace | OLM | OLM/CSV | Operator and install-namespace workload identities |
+| Install-ns Role/RoleBinding | Install namespace | OLM | OLM/CSV | Namespaced CSV permissions |
+| ClusterRole/CRB | Cluster | OLM | OLM/CSV | Cluster-scoped CSV permissions |
+| Tenant allowlist ConfigMap | Install namespace | Operator or admin | Unmanaged | Tenant namespace policy |
+| DPA | Tenant namespace | Tenant/admin | Unmanaged | Requests tenant workloads |
+| Stable workload ClusterRole | Cluster | Operator | Shared | Permission set for tenant workload SA |
+| Tenant workload SA | Tenant namespace | Operator | DPA ownerRef | Identity for tenant workloads |
+| Tenant CRB | Cluster | Operator | No ownerRef | Binds tenant SA to stable role |
+| Tenant workloads | Tenant namespace | Operator | DPA ownerRef | Velero, NodeAgent, NAC, VMFR, KDM |
+| Manager cache | Operator process | Operator | Process | Watches allowlisted namespaces |
+
+### 5.2 Lifecycle
+
+| Object | Scope | Created by | Owned by | Created when | Deleted when |
+|---|---|---|---|---|---|
+| Install-ns SAs | Namespace | OLM | OLM/CSV | Install | CSV cleanup |
+| Install-ns Roles/RoleBindings | Namespace | OLM | OLM/CSV | Install | CSV cleanup |
+| Install-ns ClusterRoles/CRBs | Cluster | OLM | OLM/CSV | Install | CSV cleanup |
+| Stable workload ClusterRole | Cluster | Operator | Shared | First DPA needing it | Never |
+| Tenant workload SA | Namespace | Operator | DPA ownerRef | DPA reconcile | DPA deletion |
+| Tenant CRB | Cluster | Operator | No ownerRef | DPA reconcile | Operand disable or cleanup |
+| Workloads | Namespace | Operator | DPA ownerRef | DPA reconcile | Operand disable or DPA deletion |
+
+### 5.3 Install namespace build-up
+
+```mermaid
+sequenceDiagram
+    participant Admin
+    participant OLM
+    participant API as Kubernetes API
+    participant Install as Install namespace
+    participant Cluster as Cluster-scoped
+    participant Operator
+
+    Admin->>OLM: Install OADP Subscription
+    Note over Install,Cluster: No OADP SAs or RBAC exist yet
+    OLM->>API: Create CSV-declared ServiceAccounts
+    API-->>Install: operator SA, velero SA, NAC SA, VMFR SA
+    OLM->>API: Create install-namespace permissions
+    API-->>Install: Roles + RoleBindings
+    OLM->>API: Create cluster permissions
+    API-->>Cluster: ClusterRoles + ClusterRoleBindings
+
+    alt AllNamespaces
+        OLM->>API: Lift permissions to cluster scope
+        API-->>Cluster: Additional ClusterRoles + CRBs
+        OLM->>API: Copy CSV to every namespace
+        API-->>Install: CSV copies
+    end
+
+    OLM->>API: Create operator Deployment
+    API-->>Install: operator Deployment
+    Operator->>Operator: Start and acquire leader lease
+    Note over Operator: Operator runs with the OLM-created operator SA
+```
+
+### 5.4 Tenant namespace build-up
+
+```mermaid
+sequenceDiagram
+    participant Admin
+    participant CM as Tenant allowlist ConfigMap
+    participant Operator
+    participant API as Kubernetes API
+    participant Tenant as Tenant namespace
+    participant Cluster as Cluster-scoped
+    participant Workload
+
+    Admin->>CM: Configure allowed tenant namespaces
+    Note over Tenant,Cluster: Tenant namespace is empty
+    Admin->>API: Create DPA in tenant namespace
+    Operator->>CM: Read tenant allowlist
+    Operator->>Operator: Check namespace
+
+    alt Namespace not allowed
+        Operator->>API: Set Reconciled=False, NamespaceNotAllowed
+        Note over Tenant: No SA, RBAC, or workload is created
+    else Namespace allowed
+        Operator->>API: Create velero ServiceAccount
+        API-->>Tenant: SA velero, ownerRef to DPA
+        Operator->>API: Ensure stable ClusterRole oadp-velero
+        API-->>Cluster: ClusterRole oadp-velero, shared by DPAs
+        Operator->>API: Create CRB oadp-velero-tenant-a
+        API-->>Cluster: CRB subject tenant-a/velero
+        Operator->>API: Create Velero and NodeAgent
+        API-->>Tenant: Deployment and DaemonSet
+        Workload->>API: Pod uses SA velero
+        API-->>Workload: Authorized through SA, CRB, and ClusterRole
+    end
+
+    Note over Operator: NAC and VMFR repeat the SA, stable ClusterRole, and CRB sequence when enabled
+```
+
+### 5.5 Flow summary
+
+> OLM creates the install-namespace identities and RBAC; the operator creates
+> tenant identities and bindings; the allowlist decides whether the tenant
+> may reconcile; the DPA causes the workloads.
+
+## 6. Design
+
+### 6.1 Install modes
+
+The CSV declares both modes:
+
+```yaml
+installModes:
+- supported: true
+  type: OwnNamespace
+- supported: false
+  type: SingleNamespace
+- supported: false
+  type: MultiNamespace
+- supported: true
+  type: AllNamespaces
+```
+
+The active mode is still selected by the OperatorGroup. Adding AllNamespaces
+support does not change an existing namespaced installation.
+
+### 6.2 Operator namespace resolution
+
+The operator needs two different pieces of information:
+
+- Which namespaces to reconcile (`WATCH_NAMESPACE` semantics).
+- Where the operator itself lives (`OPERATOR_NAMESPACE`).
+
+OLM sets `WATCH_NAMESPACE` from `olm.targetNamespaces`:
+
+- OwnNamespace: the operator's namespace.
+- AllNamespaces: `""`, OLM's all-namespaces signal.
+
+`OPERATOR_NAMESPACE` comes from the pod's `metadata.namespace` and is always
+the install namespace. It is used for PSA labeling, CLI/VMDP setup, and the
+tenant allowlist ConfigMap. STS credential creation must also use it; today
+that code still reads `WATCH_NAMESPACE` (see
+[Gaps and open questions](#10-gaps-and-open-questions)).
+
+The startup helper distinguishes three states:
+
+- `WATCH_NAMESPACE` set to a namespace: OwnNamespace.
+- `WATCH_NAMESPACE` set to empty: AllNamespaces.
+- `WATCH_NAMESPACE` unset: configuration error.
+
+The empty-string fallback to `OPERATOR_NAMESPACE` is for the operator's own
+namespace, not for determining the manager cache scope.
+
+### 6.3 Per-DPA workload identity and RBAC
+
+AllNamespaces requires OADP to create the workload ServiceAccounts and RBAC
+that OLM would otherwise create in the install namespace.
+
+#### Operator-namespace components
+
+| Component | What it does | ServiceAccount | Scope |
+|---|---|---|---|
+| Operator | Reconciles DPAs and OADP resources | `openshift-adp-controller-manager` | One per OLM install; runs in install namespace |
+| CLI/VMDP | Console download assets | `openshift-adp-controller-manager` | Install namespace only |
+
+#### Per-DPA workloads
+
+| Component | What it does | ServiceAccount | Per-DPA RBAC | Singleton operand |
+|---|---|---|---|---|
+| Velero | Backup and restore engine | `velero` | `oadp-velero` ClusterRole + per-namespace CRB | No |
+| NodeAgent | File-level backup daemon | `velero` | Same as Velero | No |
+| kubevirt-datamover | DataMover controller | `velero` | Same as Velero | Yes |
+| Non-Admin Controller | Non-admin backup API and controller | `non-admin-controller` | `oadp-non-admin-controller` ClusterRole + per-namespace CRB | Yes |
+| VM File Restore | VM file restore controller | `oadp-vm-file-restore-controller-manager` | `oadp-vm-file-restore-controller-manager` ClusterRole + per-namespace CRB | Yes |
+
+The operator itself is one per OLM install and is not a DPA operand. FCFS
+applies only to the singleton operands: NAC, VMFR, and kubevirt-datamover.
+
+#### Ownership rule
+
+The operator owns only the workload identity objects it creates in tenant
+namespaces.
+
+- **Install namespace:** OLM owns the CSV-declared ServiceAccounts, install-ns
+  Roles/RoleBindings, and cluster-scoped ClusterRoles/CRBs.
+- **Tenant namespaces:** OADP creates the ServiceAccount, owner-refs it to the
+  DPA, and creates the per-namespace ClusterRoleBinding.
+- Stable ClusterRoles are shared across DPAs and are not owned by any DPA.
+
+This means the current velero behavior changes: OADP no longer owner-refs the
+OLM-created `velero` ServiceAccount in the install namespace. It also does not
+create an `oadp-velero-<install-namespace>` CRB; OLM's CSV binding already
+covers the install namespace.
+
+#### RBAC rules
+
+Each stable ClusterRole mirrors the CSV `clusterPermissions` for its
+ServiceAccount:
+
+- `oadp-velero` mirrors the `velero` cluster permissions, including
+  `securitycontextconstraints use privileged`.
+- `oadp-non-admin-controller` mirrors the `non-admin-controller` cluster
+  permissions.
+- `oadp-vm-file-restore-controller-manager` mirrors the
+  `oadp-vm-file-restore-controller-manager` cluster permissions.
+
+The rules are defined in Go and must be kept in sync with
+`bundle/manifests/oadp-operator.clusterserviceversion.yaml`. The same
+constraint already exists for `oadp-velero`.
+
+The operator's own RBAC must also expand for the new stable roles. Today the
+operator has `bind`, `patch`, and `update` on `clusterroles` scoped with
+`resourceNames: [oadp-velero]`. The NAC and VMFR stable role names must be added
+to that list. `escalate` remains unscoped because the create path carries no
+object name. The `bind` scope must stay limited to the three OADP workload
+roles.
+
+kubevirt-datamover deliberately has no separate ServiceAccount or workload
+ClusterRole: its Deployment uses the `velero` ServiceAccount.
+
+#### Creation and cleanup
+
+```mermaid
+sequenceDiagram
+    participant DPA
+    participant Operator
+    participant RBAC
+    participant Workload
+
+    DPA->>Operator: Enable NAC or VMFR
+    Operator->>RBAC: Create tenant SA and per-namespace CRB
+    Operator->>Workload: Create Deployment
+
+    DPA->>Operator: Disable NAC or VMFR
+    Operator->>Workload: Delete Deployment
+    Operator->>RBAC: Delete per-namespace CRB
+    Note over RBAC: SA and stable ClusterRole remain for reuse
+
+    DPA->>Operator: Delete DPA
+    Operator->>RBAC: SA garbage-collected through ownerRef
+    Operator->>RBAC: CRB cleanup is best-effort
+```
+
+Rules:
+
+- Velero is always enabled. Its tenant ServiceAccount and CRB are created with
+  the DPA.
+- NAC and VMFR ServiceAccounts and CRBs are created only when the DPA enables
+  the operand.
+- Disabling NAC or VMFR deletes the Deployment and the per-namespace CRB.
+  The ServiceAccount and stable ClusterRole are left for reuse on re-enable.
+- A CRB deletion failure fails and requeues the reconcile.
+- Deleting a DPA garbage-collects its tenant ServiceAccount through the owner
+  reference. CRB cleanup is best-effort.
+- Deleting the last DPA leaves its CRB behind. This is accepted for now and
+  documented as a future cleanup item.
+
+### 6.4 Tenant namespace allowlist
+
+The allowlist is the control point for multi-tenant AllNamespaces. It decides
+which tenant DPAs may reconcile, which tenant workload identities may be
+created, and which namespaces the cache needs.
+
+#### Behavior
+
+- ConfigMap: `oadp-tenant-namespace-allowlist` in the operator namespace.
+- Key: `namespaces`.
+- Format: exact namespace names separated by commas, newlines, or whitespace.
+- The operator namespace is implicitly allowed and is not controlled by the
+  ConfigMap.
+- OwnNamespace mode ignores the ConfigMap.
+- The operator creates the ConfigMap with an empty `namespaces` key when it is
+  absent. It never overwrites an existing ConfigMap.
+- If the ConfigMap is deleted, the operator recreates the empty default. The
+  operator namespace continues; all tenant namespaces stop reconciling.
+- A missing or empty `namespaces` key means no tenant namespaces are allowed.
+- Removing a namespace from the allowlist stops reconciliation in that
+  namespace. It does not delete workloads, ServiceAccounts, or RBAC.
+- DPA updates in a removed namespace are accepted by the API but are not
+  reconciled until the namespace is allowed again.
+
+The gate is evaluated before validation, ServiceAccount creation, RBAC
+creation, and workload reconciliation. A denied DPA is marked:
+
+```yaml
+status:
+  conditions:
+    - type: Reconciled
+      status: "False"
+      reason: NamespaceNotAllowed
+      message: ...
+```
+
+No tenant resources are created for a denied DPA.
+
+```mermaid
+sequenceDiagram
+    participant Admin
+    participant CM as tenant allowlist ConfigMap
+    participant Tenant
+    participant Operator
+    participant DPA
+    participant RBAC
+    participant Workload
+
+    Admin->>CM: Set allowed tenant namespaces
+    Tenant->>DPA: Create DPA in tenant namespace
+    Operator->>CM: Read allowlist
+    Operator->>Operator: Check namespace
+
+    alt Namespace allowed
+        Operator->>RBAC: Create per-DPA SA and CRB
+        Operator->>Workload: Reconcile Velero and operands
+    else Namespace not allowed
+        Operator->>DPA: Reconciled=False, NamespaceNotAllowed
+        Note over Operator: No SA, RBAC, or workload is created
+    end
+```
+
+The gate is reconcile-time only. There is no admission webhook or
+ValidatingAdmissionPolicy in this design, so a DPA object can exist in a
+denied namespace and remain unreconciled.
+
+### 6.5 Cache scope
+
+The manager cache must not watch the whole cluster when only a small set of
+tenant namespaces is allowed. The allowlist is the source of truth for cache
+scope.
+
+controller-runtime v0.24 has no runtime API for changing
+`cache.Options.DefaultNamespaces`; `multiNamespaceCache` is static. Both
+options below therefore need an explicit cache rebuild path.
+
+#### Option A: startup-scoped cache with restart
+
+- Read the allowlist before creating the manager.
+- Set `DefaultNamespaces` to the operator namespace plus the allowed tenant
+  namespaces.
+- On allowlist changes, the operator reports `RestartRequired` and a rollout is
+  required for additions.
+- Removals stop reconciliation immediately through the gate; cached objects
+  remain until the restart.
+- Simpler and lower risk; one rollout per allowlist addition.
+
+#### Option B: manager rebuild on allowlist change
+
+- Keep the same startup-scoped cache.
+- Watch the ConfigMap with an uncached client.
+- On change, stop the manager, rebuild it with the new `DefaultNamespaces`,
+  and restart the controllers.
+- No pod restart, but all caches resync and reconciles pause briefly.
+- More code and lifecycle complexity.
+
+```mermaid
+sequenceDiagram
+    participant Operator
+    participant CM as tenant allowlist ConfigMap
+    participant Manager
+    participant Cache
+
+    Note over Operator: Option A - startup scope
+    Operator->>CM: Read allowlist at startup
+    Operator->>Manager: NewManager with DefaultNamespaces
+    Manager->>Cache: Cache operator and allowed tenant namespaces
+    Operator->>CM: Allowlist changed
+    Operator->>Operator: RestartRequired / rollout
+
+    Note over Operator: Option B - rebuild
+    Operator->>CM: Watch allowlist
+    Operator->>Manager: Stop current manager
+    Operator->>Manager: Rebuild with new DefaultNamespaces
+    Manager->>Cache: Resync scoped cache
+```
+
+Both options:
+
+- Always cache the operator namespace.
+- Enable `cache.TransformStripManagedFields`.
+- Scale watch count with `allowed namespaces × watched GVKs`, not with total
+  cluster namespaces.
+- Need a memory and watch-count measurement before a final decision.
+
+The cache option is intentionally left open. Memory impact and watch count are
+listed in [Gaps and open questions](#10-gaps-and-open-questions).
+
+### 6.6 Cluster-wide singleton operands
+
+Some per-DPA operands can only have one instance across the cluster:
+
+- Non-Admin Controller
+- VM File Restore
+- kubevirt-datamover
+
+They are allowed in any allowlisted namespace. The first DPA that successfully
+creates the operand's Deployment owns that singleton. FCFS is independent per
+component: one DPA can own NAC while another owns VMFR and a third owns
+kubevirt-datamover.
+
+A DPA that loses the FCFS check is rejected as a whole; its Velero and other
+operands are not reconciled. The DPA status uses
+`Reconciled=False`, reason `SingletonAlreadyOwned`, with the owning namespace
+and DPA named in the message.
+
+FCFS is re-evaluated on the next reconcile. There is no active re-enqueue when
+the owner disappears. The recommended workflow is to delete and recreate the
+losing DPA. If the owner is deleted, a losing DPA can claim the singleton on
+its next reconcile.
+
+```mermaid
+sequenceDiagram
+    participant DPA_A
+    participant DPA_B
+    participant Operator
+
+    DPA_A->>Operator: Enable NAC
+    Operator->>Operator: No existing NAC deployment
+    Operator->>DPA_A: Reconcile succeeds
+
+    DPA_B->>Operator: Enable NAC
+    Operator->>Operator: NAC already owned by DPA_A namespace
+    Operator->>DPA_B: Reconciled=False, SingletonAlreadyOwned
+    Note over DPA_B: Whole DPA is rejected
+
+    DPA_A->>Operator: Delete DPA
+    Note over DPA_B: On next reconcile, may claim NAC
+```
+
+NAC and VMFR require their per-DPA ServiceAccount and CRB before they can be
+enabled in a tenant namespace. kubevirt-datamover uses the velero
+ServiceAccount and is covered by the velero RBAC.
+
+### 6.7 What survives under OLMv1
+
+| Change | OLMv1 status |
+|---|---|
+| Dual-mode CSV | Still valid; OLMv1 validates AllNamespaces support |
+| `OPERATOR_NAMESPACE` | Works; `WATCH_NAMESPACE` resolves to `""` |
+| CSV `permissions` / `clusterPermissions` | Still rendered; SAs created in install namespace |
+| Per-DPA tenant RBAC | Still required; OLMv1 creates no tenant SAs or bindings |
+| Allowlist | Still required; cluster scope makes it more important |
+| Cache scope | Runtime behavior; still relevant |
+| `deploy-olm-allnamespaces` | OLMv0 only; replaced by `ClusterExtension` |
+| `escalate`/`bind` | CSV RBAC is still rendered; no admin-provided install SA |
+
+## 7. Security
+
+- **The allowlist is the tenant trust boundary.** Allowlisting a namespace is
+  equivalent to trusting its administrators with DPA creation, the near-admin
+  velero ServiceAccount, and the `unsupportedOverrides` image override path.
+- **Allowlist removal is a reconciliation pause, not a revocation.** Existing
+  workloads, ServiceAccounts, and RBAC remain. To revoke access, delete the
+  DPA or clean up the tenant RBAC manually.
+- **FCFS singletons are also a trust decision.** Any allowlisted namespace may
+  claim NAC, VMFR, or kubevirt-datamover first.
+- **Install namespace versus tenant namespace.** OLM owns the install-namespace
+  SAs and the RBAC it creates, including cluster-scoped RBAC. OADP creates and
+  owns only the tenant-namespace workload identities.
+- **Stable ClusterRoles must stay in sync with the CSV.** The operator holds
+  the ability to create and bind them through the documented `escalate`/`bind`
+  model. Drift between the CSV and the Go rules would give tenant workloads
+  the wrong permissions.
+- **The `bind` scope grows from one role to three.** `bind`, `patch`, and
+  `update` on `clusterroles` must include `oadp-velero`,
+  `oadp-non-admin-controller`, and
+  `oadp-vm-file-restore-controller-manager`, and no other roles.
+- **No admission gate.** A denied DPA can exist as an object; the operator
+  refuses to reconcile it but does not prevent its creation.
+
+## 8. Upgrade and migration
+
+1. A 1.6 customer upgrades to the 1.7 dual-mode CSV under the existing
+   OwnNamespace OperatorGroup. The upgrade succeeds.
+2. The customer creates the tenant allowlist ConfigMap.
+3. The customer swaps the OperatorGroup to global (`spec: {}`). OLM re-deploys
+   the operator with `WATCH_NAMESPACE=""`.
+4. Tenant DPAs can now be created in allowlisted namespaces.
+5. The eventual OLMv1 move happens after the 1.7 switch.
+
+AllNamespaces-only is rejected for 1.7 because it prevents this seamless
+upgrade. The [Upgrade Failure Analysis](upgrade-failure-analysis.md) documents
+the tested dual-mode path and the failed AllNamespaces-only path.
+
+```mermaid
+sequenceDiagram
+    participant Admin
+    participant OLM
+    participant OADP16 as OADP 1.6 OwnNamespace
+    participant OADP17 as OADP 1.7 dual-mode
+
+    Admin->>OLM: Upgrade 1.6 to 1.7 dual-mode
+    OLM->>OADP17: Install under existing OwnNamespace OperatorGroup
+    Admin->>OLM: Swap OperatorGroup to global
+    OLM->>OADP17: Re-deploy with WATCH_NAMESPACE=""
+    Admin->>OADP17: Create tenant allowlist and tenant DPAs
+```
+
+## 9. Assumptions
+
+- OADP 1.7 ships the dual-mode CSV under OLMv0.
+- OLM creates CSV-declared ServiceAccounts only in the install namespace.
+- OLM creates RBAC in both install-namespace and cluster scope, and lifts
+  `permissions` in AllNamespaces while leaving the originals.
+- The operator namespace is implicitly allowed and cannot be removed from the
+  tenant allowlist.
+- The tenant allowlist gates reconciliation and cache scope.
+- Enforcement is reconcile-time only; there is no admission webhook.
+- There is one DPA per namespace.
+- Stable ClusterRoles are shared per workload ServiceAccount; CRBs are
+  per-namespace.
+- NAC/VMFR cleanup is minimal: CRB deleted on disable; SA and stable
+  ClusterRole retained.
+- Last-DPA CRB cleanup is deferred.
+- FCFS is independent per singleton and is re-evaluated on the next reconcile.
+- Cache options A and B are both under consideration; no decision is made in
+  this document.
+- Per-tenant PSA labeling, CLI/VMDP setup, and resource quotas remain out of
+  scope.
+
+## 10. Gaps and open questions
+
+- **NAC/VMFR per-DPA RBAC is required but not implemented yet.** The design
+  requires it; the implementation must cover it before tenant enablement is
+  usable.
+- **The operator's `bind`/`patch`/`update` RBAC is still velero-only.** The
+  stable role names for NAC and VMFR must be added to the `resourceNames`
+  scope.
+- **Current velero RBAC differs from the design.** The implementation still
+  owner-refs the install-namespace velero SA and creates an
+  `oadp-velero-<install-namespace>` CRB. The design moves install-namespace
+  ownership to OLM.
+- **The allowlist implementation differs from the design.** Current code uses
+  `oadp-dpa-namespace-allowlist`, does not create a default ConfigMap, and
+  makes the ConfigMap authoritative for the operator namespace. The design
+  requires `oadp-tenant-namespace-allowlist`, an implicit operator namespace,
+  and empty-default creation.
+- **STS credential flow still reads `WATCH_NAMESPACE`.** The code must use the
+  operator namespace in AllNamespaces mode.
+- **Cache option decision.** Option A and Option B both need a memory and
+  watch-count measurement before selection. The current AllNamespaces cache is
+  cluster-wide; neither option is implemented.
+- **Allowlist removal does not revoke permissions.** Existing workloads and
+  RBAC remain until the DPA is deleted.
+- **Denied DPAs can exist.** There is no admission-time rejection.
+- **Last-DPA CRB leftover.** Accepted for now; a future cleanup pass or
+  finalizer is required.
+- **FCFS status is currently generic.** The validator returns an error that
+  surfaces as the generic reconcile error reason. The design requires
+  `SingletonAlreadyOwned` with the owning namespace/DPA in the message.
+- **FCFS reclaim is not event-driven.** A losing DPA may not claim a freed
+  singleton until it is next reconciled.
+- **Tenant DPA/allowlist flow is not yet validated on a live cluster.** The
+  design is implemented in the operator branch, but the cluster study only
+  exercised install-time OLM behavior.
+- **OLMv0 deprecation and OLMv1 default dates need a primary source.** The
+  design should not assert exact dates without one.
+- **OLMv1 target payload verification.** The OLMv1 behavior described here
+  should be checked against the operator-controller version shipped in the
+  target OCP release.
+- **AllNamespaces-only recovery remains untested.** It is not a 1.7 path, but
+  the failure analysis still lists the failed-transition recovery as open.
+
+## 11. References
+
+- [Install-Mode Wiring](install-mode-wiring.md)
+- [OLMv1 Transition Timeline](olmv1-transition-timeline.md)
+- [Upgrade Failure Analysis](upgrade-failure-analysis.md)
+- [Archived AllNamespaces install mode design](archived/allnamespaces-install-mode_design.md)
+- [OLM OperatorGroup design](https://github.com/operator-framework/operator-lifecycle-manager/blob/master/doc/design/operatorgroups.md)
+- [OLMv1 design decisions](https://operator-framework.github.io/operator-controller/project/olmv1_design_decisions/)
+- [operator-controller registry+v1 renderers (release-5.2)](https://github.com/openshift/operator-framework-operator-controller/blob/release-5.2/internal/operator-controller/rukpak/render/registryv1/generators/generators.go)
+- [operator-controller bundle provider (release-5.2)](https://github.com/openshift/operator-framework-operator-controller/blob/release-5.2/internal/operator-controller/applier/provider.go)
+- [controller-runtime cache options](https://pkg.go.dev/sigs.k8s.io/controller-runtime/pkg/cache)
+- [Announcing OLM v1](https://www.redhat.com/en/blog/announcing-olm-v1-next-generation-operator-lifecycle-management)
+
+## Appendix A: Glossary
+
+### OLM and installation
+
+| Term | Meaning in this document |
+|---|---|
+| **OLM** | Operator Lifecycle Manager. In this document, OLMv0 unless OLMv1 is explicitly named. |
+| **OLMv0** | The classic OLM model: `CatalogSource`, `OperatorGroup`, `Subscription`, `InstallPlan`, and `CSV`. |
+| **OLMv1** | The cluster-scoped OLM model using `ClusterCatalog` and `ClusterExtension`. It has no user-selectable install mode, but still validates CSV `installModes` and renders CSV RBAC. |
+| **Operator** | The OADP controller manager. One per OLM install, running in the install namespace. It is not a DPA operand and is not subject to FCFS. |
+| **OperatorGroup** | The OLMv0 object that selects the install mode by choosing target namespaces. |
+| **Subscription** | The OLMv0 install request that selects a package, channel, and starting CSV. |
+| **InstallPlan** | The OLM-generated execution plan for a Subscription/CSV. |
+| **CSV** | `ClusterServiceVersion`. Declares install modes, ServiceAccounts, RBAC, and the operator Deployment. |
+| **Source CSV** | The CSV in the install namespace. This is the source of truth. |
+| **Copied CSV** | An OLM-created copy of the source CSV in another namespace in AllNamespaces mode. Not a source of truth. |
+| **Install mode** | The mode selected by the OperatorGroup: `OwnNamespace` or `AllNamespaces`. |
+
+### Namespaces and tenancy
+
+| Term | Meaning in this document |
+|---|---|
+| **Install namespace** | The namespace where OLM installs the operator, creates the CSV and CSV-declared SAs, and runs the operator Deployment. In OADP this is `openshift-adp`. |
+| **Operator namespace** | Same as install namespace. Used when talking about where the operator itself lives. It is implicitly allowed and is not controlled by the tenant allowlist. |
+| **Tenant namespace** | An allowlisted namespace, other than the install namespace, where a tenant DPA and its workloads run. |
+| **Tenant** | A namespace-scoped administrative boundary. A tenant admin can create resources in the tenant namespace; the allowlist decides whether OADP will reconcile them. |
+| **Tenant admin** | An administrator of a tenant namespace. The allowlist is the cluster-admin’s decision to trust that admin with DPA creation. |
+| **Cluster-admin** | The cluster-scoped administrator who manages the tenant allowlist. |
+| **OwnNamespace** | OLMv0 install mode where the operator watches only the install namespace. |
+| **AllNamespaces** | OLMv0 install mode where the operator is installed with a global OperatorGroup and reconciles across namespaces. |
+| **Multi-namespace** | OLM’s AllNamespaces behavior: one operator watching multiple namespaces. This alone does not provide tenant isolation. |
+| **Multi-tenant** | OADP’s model on top of multi-namespace: tenant DPAs, tenant workloads, allowlist, and per-DPA identity. |
+
+### OADP objects and workloads
+
+| Term | Meaning in this document |
+|---|---|
+| **DPA** | `DataProtectionApplication`. The OADP custom resource that requests Velero and related workloads in a namespace. |
+| **Workload** | A runtime component created for a DPA: Velero, NodeAgent, NAC, VMFR, or kubevirt-datamover. |
+| **Operand** | An optional workload enabled by a DPA: NAC, VMFR, or kubevirt-datamover. Velero and NodeAgent are core workloads, not optional operands. |
+| **Per-DPA workload** | A workload created in the DPA’s namespace for that DPA. |
+| **Singleton operand** | An operand that may have at most one instance across the cluster: NAC, VMFR, or kubevirt-datamover. The operator is not a singleton operand. |
+| **FCFS** | First-come-first-served. The first allowlisted DPA to create a singleton operand owns it. Independent per singleton. |
+
+### Kubernetes RBAC
+
+| Term | Meaning in this document |
+|---|---|
+| **ServiceAccount (SA)** | A Kubernetes identity used by a pod. |
+| **Role / RoleBinding** | Namespace-scoped permission set and the binding that grants it to an identity. |
+| **ClusterRole / ClusterRoleBinding (CRB)** | Cluster-scoped permission set and the binding that grants it to an identity. |
+| **Stable ClusterRole** | An operator-managed, shared ClusterRole such as `oadp-velero`. It is not owned by any DPA. |
+| **`permissions`** | CSV field for namespace-scoped permissions. OLM creates Roles/RoleBindings in the install namespace. |
+| **`clusterPermissions`** | CSV field for cluster-scoped permissions. OLM creates ClusterRoles/CRBs. |
+| **Lifted RBAC** | OLM’s AllNamespaces behavior of creating ClusterRoles/CRBs from CSV `permissions` while leaving the original install-namespace Roles/RoleBindings in place. |
+
+### Ownership and lifecycle
+
+| Term | Meaning in this document |
+|---|---|
+| **OLM-owned** | Created and managed by OLM from the CSV. The operator does not owner-ref or delete it. |
+| **Operator-owned** | Created and managed by OADP, normally in a tenant namespace. The operator owner-refs tenant SAs to the DPA. |
+| **OwnerRef** | Kubernetes owner reference used for garbage collection. Tenant SAs are owner-ref’d to the DPA; CRBs cannot be. |
+| **Reconcile** | The operator’s act of reading a DPA and creating or updating its resources. |
+| **Reconciliation pause** | Removing a namespace from the allowlist stops reconciliation but does not delete existing workloads, SAs, or RBAC. |
+
+### Policy and runtime
+
+| Term | Meaning in this document |
+|---|---|
+| **Allowlist** | `oadp-tenant-namespace-allowlist`. The cluster-admin-controlled list of tenant namespaces OADP may reconcile. The operator namespace is implicit. |
+| **Cache scope** | The namespaces the manager cache watches. It may be cluster-wide or scoped to the allowlist depending on the chosen cache option. |
+| **Manager cache** | The controller-runtime informer cache used by the operator. It is separate from the allowlist’s reconciliation gate. |
