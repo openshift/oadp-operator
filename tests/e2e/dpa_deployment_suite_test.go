@@ -262,7 +262,9 @@ var _ = ginkgo.Describe("Configuration testing for DPA Custom Resource", func() 
 			// We expect OADP logs to be the same after 1 minute
 			adpLogsDiff := cmp.Diff(adpLogsAtReconciled, adpLogsAfterOneMinute)
 			// If registry deployment were deleted after CR update, we expect to see a new log entry, ignore that.
-			if !strings.Contains(adpLogsDiff, "Registry Deployment deleted") {
+			// Transient S3 GetBucketRegion failures during BSL re-reconciliation can produce extra error logs; ignore those too.
+			if !strings.Contains(adpLogsDiff, "Registry Deployment deleted") &&
+				!strings.Contains(adpLogsDiff, "region for AWS backupstoragelocation not automatically discoverable") {
 				gomega.Expect(adpLogsDiff).To(gomega.Equal(""))
 			}
 		},
