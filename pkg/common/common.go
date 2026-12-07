@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"github.com/go-logr/logr"
-	velerov1 "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
-	"github.com/vmware-tanzu/velero/pkg/types"
+	velerov1 "github.com/velero-io/velero/pkg/apis/velero/v1"
+	"github.com/velero-io/velero/pkg/types"
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/openshift/oadp-operator/pkg/storage/aws"

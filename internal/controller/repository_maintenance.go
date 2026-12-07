@@ -6,7 +6,7 @@ import (
 	"fmt"
 
 	"github.com/go-logr/logr"
-	"github.com/vmware-tanzu/velero/pkg/repository/maintenance"
+	"github.com/velero-io/velero/pkg/repository/maintenance"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -52,7 +52,7 @@ func (r *DataProtectionApplicationReconciler) updateRepositoryMaintenanceCM(cm *
 	}
 	// TODO: This implementation of ConfigMap is different from the Node-Agent
 	// to to match the upstream implementation
-	// https://github.com/vmware-tanzu/velero/issues/9159
+	// https://github.com/velero-io/velero/issues/9159
 	for key, config := range r.dpa.Spec.Configuration.RepositoryMaintenance {
 		// Velero parses a resource string of "" as invalid, replace with unbounded if unset
 		config.PodResources = newPodResourcesWithUnboundedDefaults(config.PodResources)

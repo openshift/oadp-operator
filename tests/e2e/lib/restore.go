@@ -7,11 +7,11 @@ import (
 	"log"
 	"time"
 
-	velero "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
-	velerov2alpha1 "github.com/vmware-tanzu/velero/pkg/apis/velero/v2alpha1"
-	"github.com/vmware-tanzu/velero/pkg/cmd/util/downloadrequest"
-	"github.com/vmware-tanzu/velero/pkg/cmd/util/output"
-	"github.com/vmware-tanzu/velero/pkg/label"
+	velero "github.com/velero-io/velero/pkg/apis/velero/v1"
+	velerov2alpha1 "github.com/velero-io/velero/pkg/apis/velero/v2alpha1"
+	"github.com/velero-io/velero/pkg/cmd/util/downloadrequest"
+	"github.com/velero-io/velero/pkg/cmd/util/output"
+	"github.com/velero-io/velero/pkg/label"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes"
@@ -144,7 +144,7 @@ func IsRestoreCompletedSuccessfully(c *kubernetes.Clientset, ocClient client.Cli
 	)
 }
 
-// https://github.com/vmware-tanzu/velero/blob/11bfe82342c9f54c63f40d3e97313ce763b446f2/pkg/cmd/cli/restore/describe.go#L72-L78
+// https://github.com/velero-io/velero/blob/11bfe82342c9f54c63f40d3e97313ce763b446f2/pkg/cmd/cli/restore/describe.go#L72-L78
 func DescribeRestore(ocClient client.Client, namespace string, name string) string {
 	restore, err := GetRestore(ocClient, namespace, name)
 	if err != nil {
@@ -175,7 +175,9 @@ func RestoreLogs(c *kubernetes.Clientset, ocClient client.Client, namespace stri
 			restoreLogs = recoverFromPanicLogs(c, namespace, r, "RestoreLogs")
 		}
 	}()
-	downloadrequest.Stream(context.Background(), ocClient, namespace, name, velero.DownloadTargetKindRestoreLog, logs, time.Minute, insecureSkipTLSVerify, caCertFile)
+	if err := downloadrequest.StreamWithBSLCACert(context.Background(), ocClient, namespace, name, velero.DownloadTargetKindRestoreLog, logs, time.Minute, insecureSkipTLSVerify, caCertFile, "", ""); err != nil {
+		return logs.String() + "\nfailed to stream restore logs: " + err.Error()
+	}
 
 	return logs.String()
 }

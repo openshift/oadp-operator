@@ -372,9 +372,40 @@ spec:
                                   type: string
                                 description: Annotations permits setting annotations for the backupPVC
                                 type: object
+                              configMapNames:
+                                description: |-
+                                  ConfigMapNames is a list of configmap names to copy from the source PVC namespace
+                                  to the Velero namespace before creating the backupPVC. The configmaps are deleted
+                                  after the DataUpload completes. This is needed for CSI drivers that require
+                                  namespace-scoped configmaps for volume provisioning (e.g., tenant-specific
+                                  Vault connection overrides for encrypted volumes).
+                                items:
+                                  type: string
+                                type: array
+                              intolerateSourceNode:
+                                description: |-
+                                  IntolerateSourceNode specifies whether the backupPVC is allowed to be attached to the
+                                  same node as the sourcePVC
+                                type: boolean
                               readOnly:
                                 description: ReadOnly sets the backupPVC's access mode as read only
                                 type: boolean
+                              readWriteOncePod:
+                                description: |-
+                                  ReadWriteOncePod sets the backupPVC's access mode to ReadWriteOncePod so the kubelet can use
+                                  mount-level SELinux labeling (-o context) instead of per-file relabeling, when the CSI driver
+                                  advertises SELinux mount support.
+                                  ignored if ReadOnly is true
+                                type: boolean
+                              secretNames:
+                                description: |-
+                                  SecretNames is a list of secret names to copy from the source PVC namespace
+                                  to the Velero namespace before creating the backupPVC. The secrets are deleted
+                                  after the DataUpload completes. This is needed for CSI drivers that require
+                                  namespace-scoped secrets for volume provisioning (e.g., encrypted volumes).
+                                items:
+                                  type: string
+                                type: array
                               spcNoRelabeling:
                                 description: |-
                                   SPCNoRelabeling sets Spec.SecurityContext.SELinux.Type to "spc_t" for the pod mounting the backupPVC
@@ -610,7 +641,9 @@ spec:
                                         description: Selects a key of a ConfigMap.
                                         properties:
                                           key:
-                                            description: The key to select.
+                                            description: |-
+                                              The key to select from the ConfigMap's Data field.
+                                              Keys in the BinaryData field are not currently propagated to container env vars.
                                             type: string
                                           name:
                                             default: ""
@@ -869,9 +902,27 @@ spec:
                         restorePVC:
                           description: RestoreVCConfig is the config for restorePVC (intermediate PVC) of generic restore
                           properties:
+                            configMapNames:
+                              description: |-
+                                ConfigMapNames is a list of configmap names to copy from the target namespace to the
+                                Velero namespace before creating the restorePVC. The configmaps are deleted after the
+                                DataDownload completes. This is needed for CSI drivers that require namespace-scoped
+                                configmaps for volume provisioning (e.g., tenant-specific Vault connection overrides).
+                              items:
+                                type: string
+                              type: array
                             ignoreDelayBinding:
                               description: IgnoreDelayBinding indicates to ignore delay binding the restorePVC when it is in WaitForFirstConsumer mode
                               type: boolean
+                            secretNames:
+                              description: |-
+                                SecretNames is a list of secret names to copy from the target namespace to the
+                                Velero namespace before creating the restorePVC. The secrets are deleted after the
+                                DataDownload completes. This is needed for CSI drivers that require namespace-scoped
+                                secrets for volume provisioning (e.g., encrypted volumes).
+                              items:
+                                type: string
+                              type: array
                           type: object
                         supplementalGroups:
                           description: supplementalGroups defines the linux groups to be applied to the NodeAgent Pod
@@ -1039,7 +1090,9 @@ spec:
                                         description: Selects a key of a ConfigMap.
                                         properties:
                                           key:
-                                            description: The key to select.
+                                            description: |-
+                                              The key to select from the ConfigMap's Data field.
+                                              Keys in the BinaryData field are not currently propagated to container env vars.
                                             type: string
                                           name:
                                             default: ""
@@ -1641,7 +1694,9 @@ spec:
                                         description: Selects a key of a ConfigMap.
                                         properties:
                                           key:
-                                            description: The key to select.
+                                            description: |-
+                                              The key to select from the ConfigMap's Data field.
+                                              Keys in the BinaryData field are not currently propagated to container env vars.
                                             type: string
                                           name:
                                             default: ""
@@ -2584,8 +2639,11 @@ spec:
                           description: UploaderConfig specifies the configuration for the uploader.
                           nullable: true
                           properties:
+                            parallelBlocksUpload:
+                              description: ParallelBlocksUpload is the number of blocks parallel uploads to perform when using Velero block uploader.
+                              type: integer
                             parallelFilesUpload:
-                              description: ParallelFilesUpload is the number of files parallel uploads to perform when using the uploader.
+                              description: ParallelFilesUpload is the number of files parallel uploads to perform when using the Velero fs uploader.
                               type: integer
                           type: object
                         volumeGroupSnapshotLabelKey:
@@ -2600,10 +2658,22 @@ spec:
                     enforceRestoreSpec:
                       description: which restore spec field values to enforce
                       properties:
+                        allowExistingVolumeMismatch:
+                          description: |-
+                            AllowExistingVolumeMismatch specifies whether to bypass the in-place restore pre-flight check
+                            that verifies the existing PVC is bound to the original volume handle from the backup.
+                            When true, in-place restore is permitted even if the existing volume handle does not match.
+                          nullable: true
+                          type: boolean
                         backupName:
                           description: |-
                             BackupName is the unique name of the Velero backup to restore
                             from.
+                          type: string
+                        csiSnapshotTimeout:
+                          description: |-
+                            CSISnapshotTimeout specifies the time used to wait for CSI VolumeSnapshot ready to use during creation, before returning error as timeout.
+                            The default value is 30 minute.
                           type: string
                         excludedNamespaces:
                           description: |-
@@ -2623,6 +2693,10 @@ spec:
                           type: array
                         existingResourcePolicy:
                           description: ExistingResourcePolicy specifies the restore behavior for the Kubernetes resource to be restored
+                          nullable: true
+                          type: string
+                        existingVolumeDataPolicy:
+                          description: ExistingVolumeDataPolicy specifies the restore behavior for the volume data to be restored
                           nullable: true
                           type: string
                         hooks:
@@ -3011,6 +3085,12 @@ spec:
                           description: UploaderConfig specifies the configuration for the restore.
                           nullable: true
                           properties:
+                            deleteExtraFiles:
+                              description: |-
+                                DeleteExtraFiles specifies whether to delete the extra files in the target volume that do not exist in the backup.
+                                This setting is only applicable to File System restores (PodVolumeBackup or CSI File System Data Move) and has no effect on Block Data Move restores.
+                              nullable: true
+                              type: boolean
                             parallelFilesDownload:
                               description: ParallelFilesDownload is the concurrency number setting for restore.
                               type: integer

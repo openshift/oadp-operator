@@ -23,7 +23,7 @@ import (
 	openshiftconfigv1 "github.com/openshift/api/config/v1"
 	security "github.com/openshift/api/security/v1"
 	templatev1 "github.com/openshift/api/template/v1"
-	"github.com/vmware-tanzu/velero/pkg/label"
+	"github.com/velero-io/velero/pkg/label"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
