@@ -2,5 +2,5 @@
 packageName: redhat-oadp-operator
 channels:
 - name: stable
-  currentCSV: oadp-operator.v1.6.2
+  currentCSV: oadp-operator.v1.6.3
 defaultChannel: stable
