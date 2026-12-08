@@ -295,6 +295,11 @@ func ensureKubevirtDatamoverRequiredSpecs(
 				dpa.Spec.Configuration.KubevirtDatamover.StaleDataUploadThreshold.Duration.String()))
 		}
 	}
+	// Pass the cluster TLS security profile (min version, ciphers, groups) down to
+	// the kubevirt data mover so its metrics/webhook servers enforce the same
+	// profile. The operator resolves and watches the profile centrally; the
+	// operand only consumes these flags.
+	args = append(args, r.tlsProfileArgs()...)
 
 	// Build container spec
 	kubevirtDatamoverContainerFound := false

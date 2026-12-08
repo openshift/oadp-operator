@@ -19,7 +19,14 @@ spec:
       scheme: https
       bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
       tlsConfig:
-        insecureSkipVerify: true
+        # Verify the metrics endpoint's service-serving certificate against the
+        # cluster service CA (auto-injected into the openshift-service-ca.crt
+        # ConfigMap) instead of skipping verification.
+        serverName: openshift-adp-controller-manager-metrics-service.openshift-adp.svc
+        ca:
+          configMap:
+            name: openshift-service-ca.crt
+            key: service-ca.crt
   selector:
     matchLabels:
       control-plane: controller-manager

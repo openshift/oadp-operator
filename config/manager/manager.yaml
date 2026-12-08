@@ -59,6 +59,9 @@ spec:
               readOnly: true
             - mountPath: /tmp
               name: tmp-dir
+            - mountPath: /etc/metrics-tls
+              name: metrics-tls
+              readOnly: true
           env:
             - name: WATCH_NAMESPACE
               valueFrom:
@@ -106,9 +109,15 @@ spec:
               value: quay.io/konveyor/kubevirt-datamover-plugin:latest
           args:
             - --leader-elect
+            - --metrics-bind-address=:8443
+            - --metrics-secure=true
           image: controller:latest
           imagePullPolicy: Always
           name: manager
+          ports:
+            - name: https
+              containerPort: 8443
+              protocol: TCP
           terminationMessagePolicy: FallbackToLogsOnError
           securityContext:
             capabilities:
@@ -152,4 +161,7 @@ spec:
                   audience: openshift
         - name: tmp-dir
           emptyDir: {}
+        - name: metrics-tls
+          secret:
+            secretName: openshift-adp-controller-manager-metrics-tls
       terminationGracePeriodSeconds: 10
