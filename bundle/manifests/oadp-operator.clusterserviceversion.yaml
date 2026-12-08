@@ -1560,7 +1560,7 @@ spec:
                   value: quay.io/konveyor/kubevirt-datamover-controller:latest
                 - name: RELATED_IMAGE_KUBEVIRT_DATAMOVER_PLUGIN
                   value: quay.io/konveyor/kubevirt-datamover-plugin:latest
-                image: ttl.sh/oadp-operator-tls-1796227279:12h
+                image: quay.io/konveyor/oadp-operator:latest
                 imagePullPolicy: Always
                 livenessProbe:
                   httpGet:
