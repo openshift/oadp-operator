@@ -14,7 +14,7 @@ import (
 
 // ReconcileAzureWorkloadIdentitySecret ensures the Azure workload identity secret exists.
 // These environment variables are required to trigger Velero's workload identity credential flow:
-// https://github.com/vmware-tanzu/velero/blob/5c0cb58f6a4f95eb93c18e7e8f8d3d14b94d6805/pkg/util/azure/credential.go#L48-L54
+// https://github.com/velero-io/velero/blob/5c0cb58f6a4f95eb93c18e7e8f8d3d14b94d6805/pkg/util/azure/credential.go#L48-L54
 // The azidentity.NewWorkloadIdentityCredential relies on these three environment variables:
 // - AZURE_CLIENT_ID
 // - AZURE_TENANT_ID

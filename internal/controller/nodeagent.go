@@ -10,8 +10,8 @@ import (
 	"github.com/go-logr/logr"
 	configv1 "github.com/openshift/api/config/v1"
 	"github.com/operator-framework/operator-lib/proxy"
-	"github.com/vmware-tanzu/velero/pkg/install"
-	"github.com/vmware-tanzu/velero/pkg/util/kube"
+	"github.com/velero-io/velero/pkg/install"
+	"github.com/velero-io/velero/pkg/util/kube"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
@@ -556,7 +556,7 @@ func (r *DataProtectionApplicationReconciler) customizeNodeAgentDaemonset(ds *ap
 
 	// Remove HostPods and HostPlugins volumes if not running in privileged mode.
 	// Note: This code may be removed in the future once the following upstream issue is resolved:
-	// https://github.com/vmware-tanzu/velero/issues/8185
+	// https://github.com/velero-io/velero/issues/8185
 	var updatedVolumes []corev1.Volume
 	for _, vol := range ds.Spec.Template.Spec.Volumes {
 		if privileged {

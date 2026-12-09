@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	velero "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
+	velero "github.com/velero-io/velero/pkg/apis/velero/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 )
 

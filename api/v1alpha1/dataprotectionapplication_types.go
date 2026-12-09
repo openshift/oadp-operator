@@ -19,9 +19,9 @@ package v1alpha1
 import (
 	"time"
 
-	velero "github.com/vmware-tanzu/velero/pkg/apis/velero/v1"
-	"github.com/vmware-tanzu/velero/pkg/types"
-	"github.com/vmware-tanzu/velero/pkg/util/kube"
+	velero "github.com/velero-io/velero/pkg/apis/velero/v1"
+	"github.com/velero-io/velero/pkg/types"
+	"github.com/velero-io/velero/pkg/util/kube"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -484,7 +484,7 @@ type RuledConfigs struct {
 }
 
 // Below struct should mirror upstream Velero's NodeAgentConfigs.
-// Fields and JSON tags must match: https://github.com/vmware-tanzu/velero/blob/main/pkg/types/node_agent.go
+// Fields and JSON tags must match: https://github.com/velero-io/velero/blob/main/pkg/types/node_agent.go
 
 // NodeAgentConfigMapSettings is the config for node-agent
 type NodeAgentConfigMapSettings struct {
@@ -544,16 +544,18 @@ func (in *NodeAgentConfigMapSettings) DeepCopyInto(out *NodeAgentConfigMapSettin
 		in, out := &in.BackupPVCConfig, &out.BackupPVCConfig
 		*out = make(map[string]types.BackupPVC, len(*in))
 		for key, val := range *in {
-			outVal := types.BackupPVC{
-				StorageClass:    val.StorageClass,
-				ReadOnly:        val.ReadOnly,
-				SPCNoRelabeling: val.SPCNoRelabeling,
-			}
+			outVal := val
 			if val.Annotations != nil {
 				outVal.Annotations = make(map[string]string, len(val.Annotations))
 				for k, v := range val.Annotations {
 					outVal.Annotations[k] = v
 				}
+			}
+			if val.SecretNames != nil {
+				outVal.SecretNames = append([]string(nil), val.SecretNames...)
+			}
+			if val.ConfigMapNames != nil {
+				outVal.ConfigMapNames = append([]string(nil), val.ConfigMapNames...)
 			}
 			(*out)[key] = outVal
 		}

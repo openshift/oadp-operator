@@ -230,7 +230,7 @@ func (a *azureBucketClient) Delete() (bool, error) {
 //
 // This approach is designed to be compatible with Velero's Azure credential handling
 // without requiring upstream changes to Velero. Velero expects Azure credentials as:
-// https://github.com/vmware-tanzu/velero/blob/main/pkg/util/azure/credential.go
+// https://github.com/velero-io/velero/blob/main/pkg/util/azure/credential.go
 // - Environment variables (for Workload Identity)
 // - Direct secret values (for storage keys and service principals)
 //
