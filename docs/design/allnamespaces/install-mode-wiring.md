@@ -151,7 +151,7 @@ Notes:
 - `OPERATOR_NAMESPACE=openshift-adp` still drives PSA labeling and CLI/VMDP setup.
 - The CSV box shows the dual-mode bridge. An AllNamespaces-only CSV sets `OwnNamespace: false`; the runtime wiring is otherwise the same.
 - OLM creates the CSV-declared ServiceAccounts only in `openshift-adp`; the operator creates tenant workload SAs on demand.
-- kubevirt-datamover uses the `velero` ServiceAccount. NAC and VMFR use their own ServiceAccounts and need their own tenant SAs and stable ClusterRoles.
+- kubevirt-datamover is the only cross-namespace singleton operand. NAC and VMFR are operator-namespace-only; the operator-namespace DPA owns them, and their tenant SAs and ClusterRoles are scoped accordingly.
 - OLMv0 creates install-namespace Roles/RoleBindings from CSV `permissions` and cluster-scoped ClusterRoles/CRBs from `clusterPermissions`.
 - In AllNamespaces mode, OLM lifts each `permissions` Role/RoleBinding to a same-named ClusterRole/CRB while leaving the install-namespace Role/RoleBinding in place.
 - OLMv0's aggregated `admin`/`edit`/`view` ClusterRoles can allow users in other namespaces to create the OADP CRs (DPA, DPT, CloudStorage). The tenant allowlist decides whether the operator reconciles them.
