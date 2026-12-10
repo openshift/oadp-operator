@@ -137,9 +137,10 @@ Notes:
 |  - WATCH_NAMESPACE="" is OLM's all-namespaces signal.                      |
 |  - OPERATOR_NAMESPACE=openshift-adp still drives PSA/CLI/VMDP setup.       |
 |  - OLM creates SAs only in openshift-adp; tenant SAs are operator-created. |
-|  - The tenant allowlist gates which namespaces may reconcile.              |
-|  - OLMv0 aggregate admin/edit/view roles can permit DPA creation by users  |
-|    in other namespaces; the allowlist is the operator-side control.        |
+|  - The tenant allowlist gates which namespaces may reconcile the OADP    |
+|    CRs (DPA, DPT, CloudStorage).                                          |
+|  - OLMv0 aggregate admin/edit/view roles can permit CR creation by users  |
+|    in other namespaces; the allowlist is the operator-side control.       |
 |                                                                            |
 +----------------------------------------------------------------------------+
 ```
@@ -153,7 +154,7 @@ Notes:
 - kubevirt-datamover uses the `velero` ServiceAccount. NAC and VMFR use their own ServiceAccounts and need their own tenant SAs and stable ClusterRoles.
 - OLMv0 creates install-namespace Roles/RoleBindings from CSV `permissions` and cluster-scoped ClusterRoles/CRBs from `clusterPermissions`.
 - In AllNamespaces mode, OLM lifts each `permissions` Role/RoleBinding to a same-named ClusterRole/CRB while leaving the install-namespace Role/RoleBinding in place.
-- OLMv0's aggregated `admin`/`edit`/`view` ClusterRoles can allow users in other namespaces to create DPAs. The tenant allowlist decides whether the operator reconciles them.
+- OLMv0's aggregated `admin`/`edit`/`view` ClusterRoles can allow users in other namespaces to create the OADP CRs (DPA, DPT, CloudStorage). The tenant allowlist decides whether the operator reconciles them.
 - The manager cache may be scoped to the tenant allowlist. Cache scope is a separate design decision; see the main design document.
 
 ## OLMv1
