@@ -953,10 +953,11 @@ sequenceDiagram
   `ErrorMessage`; DPT has no conditions today — revisit in a future API
   revision. The error message contains the `NamespaceNotAllowed` reason.
   Snapshot tests that target a PVC in another namespace are refused.
-- **CloudStorage STS namespace mismatch.** The bucket client reads the STS
-  secret from the CR's namespace while the STS flow writes it to the operator
-  namespace; STS-provisioned buckets will fail in tenant namespaces until this
-  is fixed.
+- **CloudStorage STS flow is fixed in code but not yet verified live.** The
+  bucket client no longer reads the STS secret from the CR's namespace; the
+  STS fallback is operator-namespace-only, and tenant CRs must use their own
+  `creationSecret`. Live verification of STS-provisioned buckets in both
+  modes is pending.
 - **Last-DPA CRB leftover.** Cluster-scoped CRBs for velero, NAC, and VMFR
   are cleaned up for namespaces that no longer have a DPA **or that are no
   longer allowlisted**, whenever any DPA reconcile runs. The last DPA's CRBs
@@ -984,12 +985,18 @@ sequenceDiagram
   caching is new 1.7 behavior; the intended `cache.Options.ByObject`
   scoping for Secrets (targeting well under the 512Mi limit) is
   specified but not built or measured on a large cluster.
-- **Tenant `unsupportedOverrides` enforcement is not implemented.** The
-  design ignores all override keys outside the operator namespace and
-  reports `UnsupportedOverridesIgnored`; the code change is pending.
-- **CloudStorage bucket-ownership tag is not implemented.** The design
-  never adopts or tags buckets lacking the OADP ownership tag outside
-  the operator namespace; the code change is pending.
+- **Implemented and validated on a live cluster (2026-12-11).** Tenant
+  `unsupportedOverrides` are ignored outside the operator namespace:
+  release images are used, `UnsupportedOverridesIgnored` is reported with
+  reason `OperandNotAllowed`, and the stored spec is preserved. CloudStorage:
+  a bucket lacking the `oadp_owned` tag is never adopted, marked ready,
+  re-tagged, or deleted by the operator (foreign tags survive; owned buckets
+  and CRs the operator created are deleted on request). De-allowlisting a
+  namespace revokes the tenant `oadp-velero-<ns>` ClusterRoleBinding
+  immediately; re-allowlisting recreates it. Tenant DPAs enabling NAC or
+  VMFR get `OperandNotAllowed` on the operand and the rest of the DPA
+  reconciles; stale tenant NAC/VMFR Deployments and CRBs from earlier
+  builds are removed on the next reconcile.
 - **Multi-install migration is untested.** The documented path for
   customers with several OADP installs has open points on orphaned
   workloads and NAC/VMFR consolidation; it needs a live test before 1.7.
