@@ -709,6 +709,19 @@ consumed by all three OADP controllers (DPA, DPT, CloudStorage). One decision
 implementation, three consumers; there is no per-controller copy of the logic,
 so the three cannot drift apart.
 
+```mermaid
+flowchart LR
+    DPA[DataProtectionApplication] --> DPAK[DPA reconciler]
+    DPT[DataProtectionTest] --> DPTK[DPT reconciler]
+    CS[CloudStorage] --> CSK[CloudStorage reconciler]
+    DPAK --> GATE[Tenant boundary layer]
+    DPTK --> GATE
+    CSK --> GATE
+    GATE --> CM[(oadp-tenant-namespace-allowlist ConfigMap)]
+    GATE -->|allow| OK[Reconcile resources]
+    GATE -->|deny| NS[NamespaceNotAllowed: condition or phase, metric, event]
+```
+
 #### Decisions
 
 - **Any code path that reads tenant CRs passes through the gate.**
@@ -736,6 +749,21 @@ so the three cannot drift apart.
 - **One metrics vocabulary.** Gate decisions are counted per controller
   (`oadp_tenant_gate_denied_total{controller=...}`), so operators can see
   denials without parsing logs.
+
+```mermaid
+flowchart TD
+    REQ([Reconcile request]) --> NS{namespace}
+    NS -->|operator namespace| ALLOW[Allow]
+    NS -->|not operator namespace| MODE{install mode}
+    MODE -->|OwnNamespace| DENY
+    MODE -->|AllNamespaces| CM[(Read allowlist ConfigMap)]
+    CM -->|namespaces key missing or empty| DENY[Deny]
+    CM -->|namespace not listed| DENY
+    CM -->|namespace listed| ALLOW
+    DENY --> STAMP[Stamp denial, bump oadp_tenant_gate_denied_total, emit event]
+    STAMP --> DONE[Return; CR not reconciled]
+    ALLOW --> GO[Reconcile]
+```
 
 #### Consequences
 
@@ -766,6 +794,15 @@ namespace can then run as that ServiceAccount. The allowlist decides
 *which namespaces* hold this trust and nothing more; it is not a
 mechanism for admitting untrusted users. An allowlisted tenant DPA
 equals a cluster-admin-equivalent workload.
+
+```mermaid
+flowchart LR
+    A[edit holder in allowlisted namespace] --> B[Create DPA]
+    B --> C[Operator reconciles tenant velero SA]
+    C --> D[SA bound to oadp-velero ClusterRole]
+    D --> E[Run a pod as the velero SA]
+    E --> F[Near-cluster-admin access]
+```
 
 **Why it works today: OLMv0 role aggregation** (see CVE-2026-133354).
 OLM generates a ClusterRole per API an operator provides and labels it
@@ -801,6 +838,17 @@ tenant-CR reconcile; operand rejection, DPT own-namespace PVC scoping,
 and the revocation cleanup bound what a *trusted* tenant can break. None
 of this makes a tenant namespace safe for untrusted users — it only
 stops operations a tenant was never meant to have.
+
+```mermaid
+flowchart TD
+    CR[CloudStorage CR] --> EXISTS{Bucket exists?}
+    EXISTS -->|no| CREATE[Operator creates bucket]
+    CREATE --> TAG[oadp_owned tag written at creation]
+    TAG --> READY[BucketReady=True]
+    EXISTS -->|yes| OWNED{oadp_owned tag present?}
+    OWNED -->|yes| ADOPT[Adopt; BucketReady=True]
+    OWNED -->|no| REFUSE[Refuse; BucketReady=False BucketNotOwned; no tags modified]
+```
 
 - **Tenant CloudStorage CRs cannot use the operator's cloud identity.** In
   the operator namespace, the operator's STS/WIF identity is used for bucket
