@@ -274,7 +274,7 @@ sequenceDiagram
         API-->>Workload: Authorized through SA, CRB, and ClusterRole
     end
 
-    Note over Operator: NAC and VMFR are operator-namespace-only; no tenant SA/ClusterRole/CRB is ever created for them
+    Note over Operator: NAC and VMFR are operator-namespace-only, no tenant SA/ClusterRole/CRB is ever created for them
 ```
 
 ### 5.5 Flow summary
@@ -408,14 +408,14 @@ sequenceDiagram
     participant Workload
 
     DPA->>Operator: Enable NAC or VMFR (operator namespace)
-    Note over Operator: OLM-owned SA/RBAC already exist there; nothing to create
+    Note over Operator: OLM-owned SA/RBAC already exist there, nothing to create
     Operator->>Workload: Create Deployment
 
     DPA->>Operator: Disable NAC or VMFR
     Operator->>Workload: Delete Deployment
 
     TenantDPA->>Operator: Enable NAC or VMFR
-    Note over Operator: OperandNotAllowed; the operand is not reconciled
+    Note over Operator: OperandNotAllowed, the operand is not reconciled
 
     DPA->>Operator: Delete DPA
     Operator->>RBAC: SA garbage-collected through ownerRef
@@ -666,7 +666,7 @@ sequenceDiagram
     DPA_B->>Operator: Enable kubevirt-datamover
     Operator->>Operator: Datamover already owned by DPA_A namespace
     Operator->>DPA_B: Operand disabled, KubevirtDatamoverReady=False, SingletonAlreadyOwned
-    Note over DPA_B: DPA reconciles normally; the datamover operand is not reconciled
+    Note over DPA_B: DPA reconciles normally, the datamover operand is not reconciled
 
     DPA_A->>Operator: Delete DPA
     Note over DPA_B: On next reconcile, may claim kubevirt-datamover
