@@ -345,7 +345,7 @@ metadata:
     operatorframework.io/arch.arm64: supported
     operatorframework.io/arch.ppc64le: supported
     operatorframework.io/arch.s390x: supported
-  name: oadp-operator.v99.0.0
+  name: oadp-operator.v1.7.0
   namespace: openshift-adp
 spec:
   apiservicedefinitions: {}
@@ -1789,4 +1789,4 @@ spec:
     name: kubevirt-datamover-controller
   - image: quay.io/konveyor/kubevirt-datamover-plugin:oadp-1.7
     name: kubevirt-datamover-plugin
-  version: 99.0.0
+  version: 1.7.0
