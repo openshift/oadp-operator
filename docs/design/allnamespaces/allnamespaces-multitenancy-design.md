@@ -2,9 +2,10 @@
 
 **Status:** Proposed for OADP 1.7
 
-**Audience:** OADP engineers
-
 **Supersedes:** [archived/allnamespaces-install-mode_design.md](archived/allnamespaces-install-mode_design.md)
+
+> **Reading path:** §1–§5 is background — motivation, OLM constraints, and the
+> object model. The design itself starts at [§6 Design](#6-design).
 
 ## 1. Summary
 
@@ -326,10 +327,22 @@ support does not change an existing namespaced installation.
 
 ### 6.2 Operator namespace resolution
 
-The operator needs two different pieces of information:
+Two environment variables, set by OLM in every install mode, answer different
+questions:
 
-- Which namespaces to reconcile (`WATCH_NAMESPACE` semantics).
-- Where the operator itself lives (`OPERATOR_NAMESPACE`).
+- **`WATCH_NAMESPACE` — which install mode** (set from
+  `olm.targetNamespaces`): a namespace name means `OwnNamespace`; `""` means
+  `AllNamespaces`; unset means a configuration error. It is read only for
+  install-mode detection and, as a fallback, by the STS credential flow.
+  It must never be used to look up cluster objects.
+- **`OPERATOR_NAMESPACE` — where the operator lives** (the pod's
+  `metadata.namespace` via fieldRef): always the install namespace, never
+  empty. Everything that needs the operator's own namespace uses this one —
+  PSA labeling, CLI/VMDP setup, the tenant allowlist ConfigMap, STS
+  credential creation.
+
+Rule of thumb: `WATCH_NAMESPACE` picks the mode; `OPERATOR_NAMESPACE` locates
+the pod.
 
 OLM sets `WATCH_NAMESPACE` from `olm.targetNamespaces`:
 
@@ -339,7 +352,8 @@ OLM sets `WATCH_NAMESPACE` from `olm.targetNamespaces`:
 `OPERATOR_NAMESPACE` comes from the pod's `metadata.namespace` and is always
 the install namespace. It is used for PSA labeling, CLI/VMDP setup, the
 tenant allowlist ConfigMap, and STS credential creation. `WATCH_NAMESPACE`
-survives only as a fallback for pre-1.7 installs.
+is still set by OLM and selects the install mode; the STS credential flow
+falls back to it only when `OPERATOR_NAMESPACE` is unset.
 
 The startup helper distinguishes three states:
 
@@ -1053,8 +1067,8 @@ sequenceDiagram
 - **Denied CRs can exist.** There is no admission-time rejection. A DPA,
   DPT, or CloudStorage CR in a denied namespace remains unreconciled
   until the namespace is allowlisted or the CR is deleted.
-- **STS credential flow** prefers `OPERATOR_NAMESPACE`;
-  `WATCH_NAMESPACE` survives only as a fallback for pre-1.7 installs.
+- **STS credential flow** prefers `OPERATOR_NAMESPACE`; `WATCH_NAMESPACE` is
+  used only as the fallback when `OPERATOR_NAMESPACE` is unset.
 
 ### Validation pending
 
