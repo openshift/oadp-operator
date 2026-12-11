@@ -192,7 +192,7 @@ Out of scope:
 | Stable workload ClusterRole | Cluster | Operator | Shared | Permission set for tenant workload SA |
 | Tenant workload SA | Tenant namespace | Operator | DPA ownerRef | Identity for tenant workloads |
 | Tenant CRB | Cluster | Operator | No ownerRef | Binds tenant SA to stable role |
-| Tenant workloads | Tenant namespace | Operator | DPA ownerRef | Velero, NodeAgent, NAC, VMFR, KDM |
+| Tenant workloads | Tenant namespace | Operator | DPA ownerRef | Velero, NodeAgent, kubevirt-datamover |
 | Manager cache | Operator process | Operator | Process | Watches allowlisted namespaces |
 
 ### 5.2 Lifecycle
@@ -204,7 +204,7 @@ Out of scope:
 | Install-ns ClusterRoles/CRBs | Cluster | OLM | OLM/CSV | Install | CSV cleanup |
 | Stable workload ClusterRole | Cluster | Operator | Shared | First DPA needing it | Never |
 | Tenant workload SA | Namespace | Operator | DPA ownerRef | DPA reconcile | DPA deletion |
-| Tenant CRB | Cluster | Operator | No ownerRef | DPA reconcile | Operand disable or cleanup |
+| Tenant CRB | Cluster | Operator | No ownerRef | DPA reconcile | Stale-binding cleanup |
 | Workloads | Namespace | Operator | DPA ownerRef | DPA reconcile | Operand disable or DPA deletion |
 
 ### 5.3 Install namespace build-up
@@ -274,7 +274,7 @@ sequenceDiagram
         API-->>Workload: Authorized through SA, CRB, and ClusterRole
     end
 
-    Note over Operator: NAC and VMFR repeat the SA, stable ClusterRole, and CRB sequence when enabled
+    Note over Operator: NAC and VMFR are operator-namespace-only; no tenant SA/ClusterRole/CRB is ever created for them
 ```
 
 ### 5.5 Flow summary
@@ -350,8 +350,8 @@ that OLM would otherwise create in the install namespace.
 | Velero | Backup and restore engine | `velero` | `oadp-velero` ClusterRole + per-namespace CRB | No |
 | NodeAgent | File-level backup daemon | `velero` | Same as Velero | No |
 | kubevirt-datamover | DataMover controller | `velero` | Same as Velero | Yes — FCFS |
-| Non-Admin Controller | Non-admin backup API and controller | `non-admin-controller` | `oadp-non-admin-controller` ClusterRole + per-namespace CRB | Operator namespace only |
-| VM File Restore | VM file restore controller | `oadp-vm-file-restore-controller-manager` | `oadp-vm-file-restore-controller-manager` ClusterRole + per-namespace CRB | Operator namespace only |
+| Non-Admin Controller | Non-admin backup API and controller | `non-admin-controller` | OLM-owned in the operator namespace; never created for tenants | Operator namespace only |
+| VM File Restore | VM file restore controller | `oadp-vm-file-restore-controller-manager` | OLM-owned in the operator namespace; never created for tenants | Operator namespace only |
 
 The operator itself is one per OLM install and is not a DPA operand. FCFS
 applies only to kubevirt-datamover.
@@ -374,26 +374,25 @@ covers the install namespace.
 
 #### RBAC rules
 
-Each stable ClusterRole mirrors the CSV `clusterPermissions` for its
+The stable ClusterRole mirrors the CSV `clusterPermissions` for its
 ServiceAccount:
 
 - `oadp-velero` mirrors the `velero` cluster permissions, including
   `securitycontextconstraints use privileged`.
-- `oadp-non-admin-controller` mirrors the `non-admin-controller` cluster
-  permissions.
-- `oadp-vm-file-restore-controller-manager` mirrors the
-  `oadp-vm-file-restore-controller-manager` cluster permissions.
 
-The rules are defined in Go and must be kept in sync with
-`bundle/manifests/oadp-operator.clusterserviceversion.yaml`. The same
-constraint already exists for `oadp-velero`.
+NAC and VMFR have no stable ClusterRole: the operator never creates them
+outside the install namespace, and OLM owns them there. Their RBAC is the
+CSV's `clusterPermissions` verbatim, so there is nothing to keep in sync.
 
-The operator's own RBAC must also expand for the new stable roles. Today the
-operator has `bind`, `patch`, and `update` on `clusterroles` scoped with
-`resourceNames: [oadp-velero]`. The NAC and VMFR stable role names must be added
-to that list. `escalate` remains unscoped because the create path carries no
-object name. The `bind` scope must stay limited to the three OADP workload
-roles.
+The rules for `oadp-velero` are defined in Go and must be kept in sync with
+`bundle/manifests/oadp-operator.clusterserviceversion.yaml`. That constraint
+test already exists.
+
+The operator's own RBAC stays scoped to the one stable role it creates. It
+has `bind`, `patch`, and `update` on `clusterroles` scoped with
+`resourceNames: [oadp-velero]`. `escalate` remains unscoped because the
+create path carries no object name. The `bind` scope must stay limited to
+`oadp-velero`. NAC and VMFR have no stable role to bind.
 
 kubevirt-datamover deliberately has no separate ServiceAccount or workload
 ClusterRole: its Deployment uses the `velero` ServiceAccount.
@@ -403,18 +402,20 @@ ClusterRole: its Deployment uses the `velero` ServiceAccount.
 ```mermaid
 sequenceDiagram
     participant DPA
+    participant TenantDPA as Tenant DPA
     participant Operator
     participant RBAC
     participant Workload
 
-    DPA->>Operator: Enable NAC or VMFR
-    Operator->>RBAC: Create tenant SA and per-namespace CRB
+    DPA->>Operator: Enable NAC or VMFR (operator namespace)
+    Note over Operator: OLM-owned SA/RBAC already exist there; nothing to create
     Operator->>Workload: Create Deployment
 
     DPA->>Operator: Disable NAC or VMFR
     Operator->>Workload: Delete Deployment
-    Operator->>RBAC: Delete per-namespace CRB
-    Note over RBAC: SA and stable ClusterRole remain for reuse
+
+    TenantDPA->>Operator: Enable NAC or VMFR
+    Note over Operator: OperandNotAllowed; the operand is not reconciled
 
     DPA->>Operator: Delete DPA
     Operator->>RBAC: SA garbage-collected through ownerRef
@@ -425,10 +426,14 @@ Rules:
 
 - Velero is always enabled. Its tenant ServiceAccount and CRB are created with
   the DPA.
-- NAC and VMFR ServiceAccounts and CRBs are created only when the DPA enables
-  the operand.
-- Disabling NAC or VMFR deletes the Deployment and the per-namespace CRB.
-  The ServiceAccount and stable ClusterRole are left for reuse on re-enable.
+- NAC and VMFR are reconciled only in the operator namespace. A tenant DPA
+  that enables either operand is rejected at operand level (`OperandNotAllowed`);
+  no tenant ServiceAccount, ClusterRole, or ClusterRoleBinding is ever created
+  for them — not even when the flag is set. An operand Deployment left behind
+  by an older build is deleted on the next reconcile.
+- Disabling NAC or VMFR deletes the Deployment. A stale per-namespace CRB
+  from an earlier build is deleted by the operand reconcile or by the
+  stale-binding cleanup.
 - A CRB deletion failure fails and requeues the reconcile.
 - Deleting a DPA garbage-collects its tenant ServiceAccount through the owner
   reference. CRB cleanup is best-effort.
@@ -462,8 +467,8 @@ workload identities may be created, and which namespaces the cache needs.
   own workloads until the namespace is allowed again.
 - CR updates in a removed namespace are accepted by the API but are not
   reconciled until the namespace is allowed again.
-- Workloads, ServiceAccounts, and the stable shared ClusterRoles are not
-  deleted. The tenant loses the ability to run backups and restores until
+- Workloads, ServiceAccounts, and the stable shared `oadp-velero` ClusterRole are
+  not deleted. The tenant loses the ability to run backups and restores until
   the namespace is allowed again. Re-adding the namespace recreates the CRBs
   on the next reconcile.
 - DPT and CloudStorage are gated by the same ConfigMap as DPAs, through one
@@ -542,8 +547,17 @@ operator namespace plus the allowlisted namespaces using
 the primary lever for cache memory and watch count, and the only type the
 scope needs to cover to keep the gate correct.
 
-In 1.7 the heavy-type cache stays cluster-wide, matching the
-pre-AllNamespaces behavior. Scoping it to the allowlist is an open decision
+In AllNamespaces mode the heavy-type cache watches all namespaces — new
+1.7 behavior. OwnNamespace installs keep the operator-namespace-scoped cache
+they have today (`DefaultNamespaces: {operatorNamespace: {}}`). The
+operator's memory limit is 512Mi. Secrets are the largest cache component by
+a wide margin, so scoping Secrets — and then the other heavy types — to the
+operator namespace plus the allowlist via `cache.Options.ByObject` is the
+intended lever; the tenant CRDs stay cluster-wide because the denial-status
+path reads them. The Secrets scope is a design commitment, not yet
+implemented (see §10).
+
+Scoping the heavy types to the allowlist is an open decision
 (below), and it is shared by all three controllers: DPA, DPT, and
 CloudStorage all read through the one manager cache, so whatever scope is
 chosen must serve all three. An inconsistent per-controller scope is worse
@@ -662,17 +676,18 @@ NAC and VMFR are reconciled only in the operator namespace. The
 operator-namespace DPA can enable them at install time; tenant DPAs that
 enable them get the operand rejected with `OperandNotAllowed`.
 
-NAC and VMFR get their per-DPA ServiceAccount and CRB only in the operator
-namespace. kubevirt-datamover uses the velero ServiceAccount and is covered
+NAC and VMFR get their ServiceAccount and RBAC from OLM in the operator
+namespace only; the operator never creates per-namespace RBAC for tenants.
+kubevirt-datamover uses the velero ServiceAccount and is covered
 by the velero RBAC wherever its DPA is reconciled.
 
 **Migration note (1.6 → 1.7).** Tenant DPAs that enable NAC or VMFR no longer
-have those operands reconciled after upgrade. The existing tenant NAC/VMFR
-deployments keep running until the DPA is deleted or their RBAC is removed,
-but the operator stops reconciling or recreating them. Administrators should
-disable the NAC/VMFR flags in tenant DPAs, or move NAC/VMFR enablement into
-the operator-namespace DPA, where non-admin backups and file restores are
-expected to be managed.
+have those operands reconciled after upgrade. On the next reconcile the
+operator deletes any NAC/VMFR Deployment it finds in the tenant namespace
+(the operand is rejected, like a disabled operand) and removes the stale
+per-namespace CRB. Administrators should disable the NAC/VMFR flags in
+tenant DPAs, or move NAC/VMFR enablement into the operator-namespace DPA,
+where non-admin backups and file restores are expected to be managed.
 
 ### 6.7 What survives under OLMv1
 
@@ -696,6 +711,11 @@ so the three cannot drift apart.
 
 #### Decisions
 
+- **Any code path that reads tenant CRs passes through the gate.**
+  Status updaters, metrics, watch handlers, and future controllers act on a
+  tenant CR only after the gate allows its namespace; predicate handlers
+  only enqueue and re-evaluate. New controllers must be wired through the
+  same path.
 - **One gate, one contract.** A namespace is evaluated identically for every
   tenant CR. The gate is the only place that reads the allowlist.
 - **Two enforcement points, same answer.** Reconcile-time checks (and, when
@@ -734,15 +754,69 @@ so the three cannot drift apart.
 
 ## 7. Security
 
+### Tenant trust model: RBAC and role aggregation
+
+**Trust level.** A namespace in which a DPA can be created must be
+treated as `openshift-adp`-equivalent: a path to cluster-admin for
+everyone who can create CRs there. Two reasons: creating a DPA makes the
+operator reconcile a tenant `velero` ServiceAccount bound to the
+near-cluster-admin, cluster-wide `oadp-velero` ClusterRole (including
+`securitycontextconstraints use privileged`), and any pod in the
+namespace can then run as that ServiceAccount. The allowlist decides
+*which namespaces* hold this trust and nothing more; it is not a
+mechanism for admitting untrusted users. An allowlisted tenant DPA
+equals a cluster-admin-equivalent workload.
+
+**Why it works today: OLMv0 role aggregation** (see CVE-2026-133354).
+OLM generates a ClusterRole per API an operator provides and labels it
+`aggregate-to-admin` / `aggregate-to-edit` / `aggregate-to-view`,
+folding it into the built-in roles. Nothing in the OADP bundle opts out
+of this, so every `edit` holder in an allowlisted namespace can
+create/read DPA, DPT, and CloudStorage — and can build the path above.
+This is the CVE-2026-133354 finding; treat it as the expected exposure,
+not as an anomaly.
+
+**Do not rely on aggregated `admin`/`edit` for OADP APIs.** Least-privilege
+tenant access means explicit, per-namespace binds of the editor/viewer
+ClusterRoles that ship in `config/rbac/` — for example
+`dataprotectionapplication_editor_role.yaml` / `_viewer_role.yaml` and
+the CloudStorage/DPT equivalents. Cluster administrators who want
+aggregation off cluster-wide under the CVE-2026-133354 mitigation
+(`OLMConfig spec.features.roleAggregation: {disable: true, enableAPIs:
+...}`) must not add OADP APIs to `enableAPIs`. That mitigation is
+cluster-wide and affects every operator; it is the cluster admin's
+lever, not OADP's. Under OLMv1, aggregation does not exist, and the
+explicit binds are the only path — tenant documentation assumes them.
+
+**Image and spec overrides are ignored for tenant DPAs.** Outside the
+operator namespace, `spec.unsupportedOverrides` is not honored at all
+(it exists to run arbitrary images as velero/node-agent); the DPA
+reconciles with release images and the operator reports the ignored keys
+on the `UnsupportedOverridesIgnored` condition (reason
+`OperandNotAllowed`) plus an event. The operator namespace keeps
+`unsupportedOverrides` as the deliberate escape hatch.
+
+**What stays true regardless.** The allowlist gate runs before any
+tenant-CR reconcile; operand rejection, DPT own-namespace PVC scoping,
+and the revocation cleanup bound what a *trusted* tenant can break. None
+of this makes a tenant namespace safe for untrusted users — it only
+stops operations a tenant was never meant to have.
+
 - **Tenant CloudStorage CRs cannot use the operator's cloud identity.** In
   the operator namespace, the operator's STS/WIF identity is used for bucket
   operations. In tenant namespaces, the operator must use the tenant's own
-  `creationSecret`. The operator never adopts a bucket it does not own, and a
-  tenant cannot issue bucket operations with the cluster-owner's credentials.
+  `creationSecret`. The operator never adopts a bucket it does not own —
+  ownership is an OADP tag written at bucket creation — and it never marks
+  ready or rewrites tags on unowned buckets. Outside the operator namespace,
+  CloudStorage only provisions or touches buckets carrying that tag; the
+  operator namespace keeps its existing behavior for admins pointing at
+  existing buckets. A tenant cannot issue bucket operations with the
+  cluster-owner's credentials.
 - **The allowlist is the tenant trust boundary.** Allowlisting a namespace is
-  equivalent to trusting its administrators with everything the operator will
-  do on their behalf: DPA creation (with the near-admin velero ServiceAccount
-  and the `unsupportedOverrides` image override path), DPT (outbound
+  equivalent to trusting everyone who can create CRs in it — under OLMv0
+  role aggregation, every `edit` holder — with everything the operator will
+  do on their behalf: DPA creation (with the near-admin velero ServiceAccount;
+  tenant DPAs ignore `spec.unsupportedOverrides` entirely), DPT (outbound
   connections to object-storage endpoints, BSL credential reads, VolumeSnapshots
   targeting PVCs in the DPT's own namespace), and CloudStorage (bucket
   creation against the tenant's cloud account, using the tenant's own
@@ -764,14 +838,13 @@ so the three cannot drift apart.
 - **Install namespace versus tenant namespace.** OLM owns the install-namespace
   SAs and the RBAC it creates, including cluster-scoped RBAC. OADP creates and
   owns only the tenant-namespace workload identities.
-- **Stable ClusterRoles must stay in sync with the CSV.** The operator holds
-  the ability to create and bind them through the documented `escalate`/`bind`
+- **The stable velero ClusterRole must stay in sync with the CSV.** The operator
+  holds the ability to create and bind it through the documented `escalate`/`bind`
   model. Drift between the CSV and the Go rules would give tenant workloads
   the wrong permissions.
-- **The `bind` scope grows from one role to three.** `bind`, `patch`, and
-  `update` on `clusterroles` must include `oadp-velero`,
-  `oadp-non-admin-controller`, and
-  `oadp-vm-file-restore-controller-manager`, and no other roles.
+- **The `bind` scope stays on one role.** `bind`, `patch`, and
+  `update` on `clusterroles` are scoped to `oadp-velero`, and no other role.
+  NAC and VMFR have no stable role to bind.
 - **No admission gate.** A denied DPA, DPT, or CloudStorage CR can exist as
   an object; the operator refuses to reconcile it but does not prevent its
   creation. (Admission-time rejection is deferred, not rejected; see
@@ -790,6 +863,33 @@ so the three cannot drift apart.
 AllNamespaces-only is rejected for 1.7 because it prevents this seamless
 upgrade. The [Upgrade Failure Analysis](upgrade-failure-analysis.md) documents
 the tested dual-mode path and the failed AllNamespaces-only path.
+
+### Migrating multiple OADP installs
+
+The main use case for AllNamespaces is customers running *several* OADP
+installations today. The OperatorGroup swap alone does not migrate them;
+OLM blocks overlapping OperatorGroups, and every namespaced install owns
+the same CRDs. The multi-install path is:
+
+1. Upgrade every install to 1.7 (dual-mode) under its existing OperatorGroup.
+2. Remove the extra operator installs while keeping their DPAs and Velero
+   (DPAs, Velero deployments, and Secrets are not owned by the operator
+   install; they survive its removal).
+3. Add each of those namespaces to the tenant allowlist.
+4. Swap the surviving OperatorGroup to global.
+5. Tenant DPAs re-reconcile under the surviving operator; Velero picks up
+   where it left off.
+
+Open points, stated honestly: between steps 2 and 5 the orphaned
+workloads keep running but are not reconciled by any operator; only the
+surviving operator-namespace DPA may hold NAC/VMFR, so non-admin
+backups and VM file restores consolidate there (any tenant-side usage
+is rejected with `OperandNotAllowed` until moved); CRBs of the removed
+installs remain until stale-binding cleanup observes them.
+
+A live test of this flow is required before 1.7, analogous to the
+upgrade-failure analysis; it is not yet performed, and this section must
+not be read as validated (see §10).
 
 ```mermaid
 sequenceDiagram
@@ -817,10 +917,10 @@ sequenceDiagram
   cache scope.
 - Enforcement is reconcile-time only; there is no admission webhook.
 - There is one DPA per namespace.
-- Stable ClusterRoles are shared per workload ServiceAccount; CRBs are
-  per-namespace.
-- NAC/VMFR cleanup is minimal: CRB deleted on disable; SA and stable
-  ClusterRole retained.
+- The `oadp-velero` ClusterRole is shared across DPAs; CRBs are per-namespace.
+- NAC/VMFR never get tenant RBAC. The operand is rejected for tenants; any
+  stale per-namespace CRB from an older build is deleted on reconcile or by
+  the stale-binding cleanup.
 - Last-DPA CRB cleanup is deferred.
 - FCFS is re-evaluated on the next reconcile; a losing DPA's operand is skipped, not the DPA.
 - Cache options A and B are both under consideration; no decision is made in
@@ -830,10 +930,11 @@ sequenceDiagram
 
 ## 10. Gaps and open questions
 
-- **NAC/VMFR are operator-namespace only.** Their per-DPA RBAC and stable
-  ClusterRoles are implemented; tenant DPAs that enable them get `OperandNotAllowed`
-  on the operand, reconcile their other workloads normally, and need their
-  NAC/VMFR flags moved or disabled (see the migration note in §6.6).
+- **NAC/VMFR are operator-namespace only.** Their RBAC is OLM-owned in the
+  operator namespace; the operator never creates it for tenants. Tenant DPAs
+  that enable them get `OperandNotAllowed` on the operand, reconcile their
+  other workloads normally, and need their NAC/VMFR flags moved or disabled
+  (see the migration note in §6.6).
 - **DPA/allowlist flow is validated on a live cluster** for the reconcile-time
   gate, but not under admission-time rejection.
 - **STS credential flow reads `OPERATOR_NAMESPACE`.** The code prefers
@@ -843,8 +944,8 @@ sequenceDiagram
   CRDs cluster-wide and scope only the heavy types via `cache.Options.ByObject`.
   The 1.7 cache is cluster-wide; Option A vs B remains an open decision and
   needs a measurement with the per-type shape in place.
-- **Allowlist removal does not revoke permissions.** Existing workloads and
-  RBAC remain until the DPA is deleted.
+- **Allowlist removal revokes the workload CRBs**, but existing workloads,
+  ServiceAccounts, and other non-CRB state remain until the DPA is deleted.
 - **Denied CRs can exist.** There is no admission-time rejection. A DPA, DPT,
   or CloudStorage CR in a denied namespace remains unreconciled until the
   namespace is allowlisted or the CR is deleted.
@@ -878,6 +979,20 @@ sequenceDiagram
   target OCP release.
 - **AllNamespaces-only recovery remains untested.** It is not a 1.7 path, but
   the failure analysis still lists the failed-transition recovery as open.
+
+- **Secrets cache scope is not implemented.** Cluster-wide heavy-type
+  caching is new 1.7 behavior; the intended `cache.Options.ByObject`
+  scoping for Secrets (targeting well under the 512Mi limit) is
+  specified but not built or measured on a large cluster.
+- **Tenant `unsupportedOverrides` enforcement is not implemented.** The
+  design ignores all override keys outside the operator namespace and
+  reports `UnsupportedOverridesIgnored`; the code change is pending.
+- **CloudStorage bucket-ownership tag is not implemented.** The design
+  never adopts or tags buckets lacking the OADP ownership tag outside
+  the operator namespace; the code change is pending.
+- **Multi-install migration is untested.** The documented path for
+  customers with several OADP installs has open points on orphaned
+  workloads and NAC/VMFR consolidation; it needs a live test before 1.7.
 
 ## 11. References
 
