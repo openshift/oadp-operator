@@ -839,15 +839,22 @@ and the revocation cleanup bound what a *trusted* tenant can break. None
 of this makes a tenant namespace safe for untrusted users — it only
 stops operations a tenant was never meant to have.
 
+The CloudStorage ownership gate applies to tenant-namespace CRs only; the
+operator namespace adopts existing buckets without the tag check (operator
+installs already point at pre-existing buckets and must not break on
+upgrade).
+
 ```mermaid
 flowchart TD
     CR[CloudStorage CR] --> EXISTS{Bucket exists?}
-    EXISTS -->|no| CREATE[Operator creates bucket]
-    CREATE --> TAG[oadp_owned tag written at creation]
-    TAG --> READY[BucketReady=True]
-    EXISTS -->|yes| OWNED{oadp_owned tag present?}
-    OWNED -->|yes| ADOPT[Adopt; BucketReady=True]
+    EXISTS -->|no| CREATE[Operator creates bucket, tagging it oadp_owned]
+    CREATE --> READY[BucketReady=True]
+    EXISTS -->|yes| MODE{namespace}
+    MODE -->|operator namespace| ADOPT[Adopt without tag check]
+    MODE -->|tenant namespace| OWNED{oadp_owned tag present?}
+    OWNED -->|yes| ADOPT
     OWNED -->|no| REFUSE[Refuse; BucketReady=False BucketNotOwned; no tags modified]
+    ADOPT --> READY
 ```
 
 - **Tenant CloudStorage CRs cannot use the operator's cloud identity.** In
