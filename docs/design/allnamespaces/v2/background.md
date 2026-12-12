@@ -34,7 +34,52 @@ avoids this: upgrade to the 1.7 dual-mode CSV under the existing OperatorGroup,
 then swap the OperatorGroup to global. The failed-transition paths are
 documented in [upgrade-failure-analysis.md](../upgrade-failure-analysis.md).
 
+```mermaid
+sequenceDiagram
+    participant Admin
+    participant OLM
+    participant OADP16 as OADP 1.6 OwnNamespace
+    participant OADP17 as OADP 1.7 dual-mode
+
+    Admin->>OLM: Upgrade 1.6 to 1.7 dual-mode
+    OLM->>OADP17: Install under existing OwnNamespace OperatorGroup
+    Admin->>OLM: Swap OperatorGroup to global
+    OLM->>OADP17: Re-deploy with WATCH_NAMESPACE=""
+    Admin->>OADP17: Create tenant allowlist and tenant CRs (DPA, DPT, CloudStorage)
+```
+
 ## OLM constraints that shape the design
+
+```mermaid
+sequenceDiagram
+    participant Admin
+    participant OLM
+    participant API as Kubernetes API
+    participant Install as Install namespace
+    participant Cluster as Cluster-scoped
+    participant Operator
+
+    Admin->>OLM: Install OADP Subscription
+    Note over Install,Cluster: No OADP SAs or RBAC exist yet
+    OLM->>API: Create CSV-declared ServiceAccounts
+    API-->>Install: operator SA, velero SA, NAC SA, VMFR SA
+    OLM->>API: Create install-namespace permissions
+    API-->>Install: Roles + RoleBindings
+    OLM->>API: Create cluster permissions
+    API-->>Cluster: ClusterRoles + ClusterRoleBindings
+
+    alt AllNamespaces
+        OLM->>API: Lift permissions to cluster scope
+        API-->>Cluster: Additional ClusterRoles + CRBs
+        OLM->>API: Copy CSV to every namespace
+        API-->>Install: CSV copies
+    end
+
+    OLM->>API: Create operator Deployment
+    API-->>Install: operator Deployment
+    Operator->>Operator: Start and acquire leader lease
+    Note over Operator: Operator runs with the OLM-created operator SA
+```
 
 - OLM creates CSV-declared ServiceAccounts **only** in the install namespace;
   tenant identities are never created by OLM.

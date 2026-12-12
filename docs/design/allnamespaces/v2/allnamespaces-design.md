@@ -39,6 +39,26 @@ installs; admission-time rejection (deferred, see §6).
 
 ## 3. The design
 
+```mermaid
+flowchart LR
+    subgraph OLM[Install]
+        OG[OperatorGroup] --> CSV[CSV]
+        CSV --> OP[OADP operator Deployment]
+    end
+    subgraph Tenant[Tenant namespace]
+        DPA[DPA]
+        Workloads[Velero and operands]
+    end
+    DPA --> OP
+    OP --> GATE[tenant boundary layer]
+    GATE --> CM[(oadp-tenant-namespace-allowlist)]
+    GATE -->|allow| SA[velero SA and per-namespace CRB]
+    SA --> Workloads
+```
+
+The diagram is the whole model in one picture: OLM owns the install namespace,
+the tenant DPA owns the workloads, the gate is the only control point.
+
 ### 3.1 Install modes and operator namespace resolution
 
 The CSV declares both modes; the OperatorGroup selects the active one.
@@ -91,6 +111,29 @@ identity. NAC and VMFR are **operator-namespace-only**; they have no tenant
 ServiceAccount, ClusterRole, or binding, ever — their identities are
 OLM-owned in the operator namespace.
 
+```mermaid
+sequenceDiagram
+    participant DPA
+    participant TenantDPA as Tenant DPA
+    participant Operator
+    participant RBAC
+    participant Workload
+
+    DPA->>Operator: Enable NAC or VMFR (operator namespace)
+    Note over Operator: OLM-owned SA/RBAC already exist there, nothing to create
+    Operator->>Workload: Create Deployment
+
+    DPA->>Operator: Disable NAC or VMFR
+    Operator->>Workload: Delete Deployment
+
+    TenantDPA->>Operator: Enable NAC or VMFR
+    Note over Operator: OperandNotAllowed, the operand is not reconciled
+
+    DPA->>Operator: Delete DPA
+    Operator->>RBAC: SA garbage-collected through ownerRef
+    Operator->>RBAC: CRB cleanup is best-effort
+```
+
 Revocation: removing a namespace from the allowlist is revocation, not just
 a pause. The stale-binding cleanup deletes the namespace's workload CRBs
 (`oadp-velero-<ns>`, and legacy `oadp-non-admin-controller-<ns>` /
@@ -140,6 +183,65 @@ flowchart LR
 ```
 
 ```mermaid
+sequenceDiagram
+    participant Admin
+    participant CM as Tenant allowlist ConfigMap
+    participant Operator
+    participant API as Kubernetes API
+    participant Tenant as Tenant namespace
+    participant Cluster as Cluster-scoped
+    participant Workload
+
+    Admin->>CM: Configure allowed tenant namespaces
+    Note over Tenant,Cluster: Tenant namespace is empty
+    Admin->>API: Create DPA in tenant namespace
+    Operator->>CM: Read tenant allowlist
+    Operator->>Operator: Check namespace
+
+    alt Namespace not allowed
+        Operator->>API: Set Reconciled=False, NamespaceNotAllowed
+        Note over Tenant: No SA, RBAC, or workload is created
+    else Namespace allowed
+        Operator->>API: Create velero ServiceAccount
+        API-->>Tenant: SA velero, ownerRef to DPA
+        Operator->>API: Ensure stable ClusterRole oadp-velero
+        API-->>Cluster: ClusterRole oadp-velero, shared by DPAs
+        Operator->>API: Create CRB oadp-velero-tenant-a
+        API-->>Cluster: CRB subject tenant-a/velero
+        Operator->>API: Create Velero and NodeAgent
+        API-->>Tenant: Deployment and DaemonSet
+        Workload->>API: Pod uses SA velero
+        API-->>Workload: Authorized through SA, CRB, and ClusterRole
+    end
+
+    Note over Operator: NAC and VMFR are operator-namespace-only, no tenant SA/ClusterRole/CRB is ever created for them
+```
+
+```mermaid
+sequenceDiagram
+    participant Admin
+    participant CM as tenant allowlist ConfigMap
+    participant Tenant
+    participant Operator
+    participant DPA
+    participant RBAC
+    participant Workload
+
+    Admin->>CM: Set allowed tenant namespaces
+    Tenant->>DPA: Create DPA in tenant namespace
+    Operator->>CM: Read allowlist
+    Operator->>Operator: Check namespace
+
+    alt Namespace allowed
+        Operator->>RBAC: Create per-DPA SA and CRB
+        Operator->>Workload: Reconcile Velero and operands
+    else Namespace not allowed
+        Operator->>DPA: Reconciled=False, NamespaceNotAllowed
+        Note over Operator: No SA, RBAC, or workload is created
+    end
+```
+
+```mermaid
 flowchart TD
     REQ([Reconcile request]) --> NS{namespace}
     NS -->|operator namespace| ALLOW[Allow]
@@ -168,6 +270,31 @@ scoping of Secrets (then the other heavy types) to the operator namespace
 plus the allowlist. The tenant CRDs stay cluster-wide because the denial
 path must see and stamp denied CRs regardless of heavy-type cache scope.
 
+```mermaid
+sequenceDiagram
+    participant Operator
+    participant CM as tenant allowlist ConfigMap
+    participant Manager
+    participant Cache
+
+    Note over Operator: Option A - startup scope
+    Operator->>CM: Read allowlist at startup
+    Operator->>Manager: NewManager with DefaultNamespaces
+    Manager->>Cache: Cache operator and allowed tenant namespaces
+    Operator->>CM: Allowlist changed
+    Operator->>Operator: RestartRequired / rollout
+
+    Note over Operator: Option B - rebuild
+    Operator->>CM: Watch allowlist
+    Operator->>Manager: Stop current manager
+    Operator->>Manager: Rebuild with new DefaultNamespaces
+    Manager->>Cache: Resync scoped cache
+```
+
+Current controller-runtime has no runtime API for changing
+`cache.Options.DefaultNamespaces`; the multi-namespace cache is static. Both
+options therefore need an explicit cache rebuild path.
+
 Whether and how the heavy types are scoped is an open decision (§6); it is
 shared by all three controllers through the one manager cache, and the
 choice must serve all three.
@@ -189,6 +316,25 @@ Not all operands behave identically:
   and reconciles the rest of its DPA normally. Ownership is re-evaluated on
   the next reconcile; a losing DPA can claim the singleton once the owner is
   gone.
+
+```mermaid
+sequenceDiagram
+    participant DPA_A
+    participant DPA_B
+    participant Operator
+
+    DPA_A->>Operator: Enable kubevirt-datamover
+    Operator->>Operator: No existing datamover deployment
+    Operator->>DPA_A: Reconcile succeeds
+
+    DPA_B->>Operator: Enable kubevirt-datamover
+    Operator->>Operator: Datamover already owned by DPA_A namespace
+    Operator->>DPA_B: Operand disabled, KubevirtDatamoverReady=False, SingletonAlreadyOwned
+    Note over DPA_B: DPA reconciles normally, the datamover operand is not reconciled
+
+    DPA_A->>Operator: Delete DPA
+    Note over DPA_B: On next reconcile, may claim kubevirt-datamover
+```
 - **`spec.unsupportedOverrides` is ignored for tenant DPAs** — those keys
   exist to run arbitrary images as velero/node-agent and are honored only in
   the operator namespace. A tenant DPA that sets them reconciles with release
