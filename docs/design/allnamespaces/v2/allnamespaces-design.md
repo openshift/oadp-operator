@@ -215,6 +215,9 @@ flowchart LR
     GATE -->|deny| NS[NamespaceNotAllowed: condition or phase, metric, event]
 ```
 
+*One gate, three controllers: the same allowlist decision serves DPA, DPT, and
+CloudStorage; every denial carries `NamespaceNotAllowed`.*
+
 ```mermaid
 sequenceDiagram
     participant Admin
@@ -250,6 +253,10 @@ sequenceDiagram
     Note over Operator: NAC and VMFR are operator-namespace-only, no tenant SA/ClusterRole/CRB is ever created for them
 ```
 
+*The happy and unhappy paths for a tenant DPA: allowlisted means the operator
+creates the velero SA and binds it, and the workload runs; denied means the
+namespace stays untouched.*
+
 ```mermaid
 sequenceDiagram
     participant Admin
@@ -274,6 +281,9 @@ sequenceDiagram
     end
 ```
 
+*The same contract, compressed: allowed triggers SA/CRB creation and
+reconciliation; denied sets `NamespaceNotAllowed` and creates nothing.*
+
 ```mermaid
 flowchart TD
     REQ([Reconcile request]) --> NS{namespace}
@@ -288,6 +298,10 @@ flowchart TD
     STAMP --> DONE[Return; CR not reconciled]
     ALLOW --> GO[Reconcile]
 ```
+
+*The gate as a decision tree: the operator namespace always allows;
+everything else needs AllNamespaces install mode and a listed entry in the
+ConfigMap — otherwise the CR is stamped and skipped.*
 
 
 ### 4.2 Tenant boundary layer
