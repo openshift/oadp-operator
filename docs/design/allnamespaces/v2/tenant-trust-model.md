@@ -3,7 +3,7 @@
 The allowlist is a trust decision, not a convenience setting. This document
 states the trust model, why it is true in 1.7, and what it costs. For the
 short decision-shaped version see
-[allnamespaces-design.md](allnamespaces-design.md#4-security-model-summary).
+[allnamespaces-design.md](allnamespaces-design.md#6-security-model-summary).
 
 ## Trust level
 
