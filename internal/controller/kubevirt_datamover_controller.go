@@ -425,7 +425,7 @@ func (r *DataProtectionApplicationReconciler) getKubevirtDatamoverControllerImag
 		return envVar
 	}
 	// Priority 3: Default
-	return "quay.io/konveyor/kubevirt-datamover-controller:latest"
+	return "quay.io/konveyor/kubevirt-datamover-controller:oadp-1.7"
 }
 
 // kubevirtDatamoverProbe returns an HTTP probe against the health probe port.

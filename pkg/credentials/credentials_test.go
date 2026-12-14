@@ -81,7 +81,7 @@ func TestCredentials_getPluginImage(t *testing.T) {
 				},
 			},
 			pluginName: oadpv1alpha1.DefaultPluginAWS,
-			wantImage:  "quay.io/konveyor/velero-plugin-for-aws:latest",
+			wantImage:  "quay.io/konveyor/velero-plugin-for-aws:oadp-1.7",
 			setEnvVars: map[string]string{
 				"REGISTRY":               "quay.io",
 				"PROJECT":                "konveyor",
@@ -154,7 +154,7 @@ func TestCredentials_getPluginImage(t *testing.T) {
 				},
 			},
 			pluginName: oadpv1alpha1.DefaultPluginLegacyAWS,
-			wantImage:  "quay.io/konveyor/velero-plugin-for-legacy-aws:latest",
+			wantImage:  "quay.io/konveyor/velero-plugin-for-legacy-aws:oadp-1.7",
 			setEnvVars: map[string]string{
 				"REGISTRY":                      "quay.io",
 				"PROJECT":                       "konveyor",
@@ -227,7 +227,7 @@ func TestCredentials_getPluginImage(t *testing.T) {
 				},
 			},
 			pluginName: oadpv1alpha1.DefaultPluginOpenShift,
-			wantImage:  "quay.io/konveyor/openshift-velero-plugin:latest",
+			wantImage:  "quay.io/konveyor/openshift-velero-plugin:oadp-1.7",
 			setEnvVars: map[string]string{
 				"REGISTRY":                     "quay.io",
 				"PROJECT":                      "konveyor",
@@ -300,7 +300,7 @@ func TestCredentials_getPluginImage(t *testing.T) {
 				},
 			},
 			pluginName: oadpv1alpha1.DefaultPluginGCP,
-			wantImage:  "quay.io/konveyor/velero-plugin-for-gcp:latest",
+			wantImage:  "quay.io/konveyor/velero-plugin-for-gcp:oadp-1.7",
 			setEnvVars: map[string]string{
 				"REGISTRY":               "quay.io",
 				"PROJECT":                "konveyor",
@@ -373,7 +373,7 @@ func TestCredentials_getPluginImage(t *testing.T) {
 				},
 			},
 			pluginName: oadpv1alpha1.DefaultPluginMicrosoftAzure,
-			wantImage:  "quay.io/konveyor/velero-plugin-for-microsoft-azure:latest",
+			wantImage:  "quay.io/konveyor/velero-plugin-for-microsoft-azure:oadp-1.7",
 			setEnvVars: map[string]string{
 				"REGISTRY":                 "quay.io",
 				"PROJECT":                  "konveyor",
@@ -400,7 +400,7 @@ func TestCredentials_getPluginImage(t *testing.T) {
 				},
 			},
 			pluginName: oadpv1alpha1.DefaultPluginKubeVirt,
-			wantImage:  "quay.io/konveyor/kubevirt-velero-plugin:latest",
+			wantImage:  "quay.io/konveyor/kubevirt-velero-plugin:oadp-1.7",
 		},
 		{
 			name: "given default Velero CR with env var set, image should be built via env vars",
@@ -487,9 +487,9 @@ func TestCredentials_getPluginImage(t *testing.T) {
 				},
 			},
 			pluginName: oadpv1alpha1.DefaultPluginKubeVirtDataMover,
-			wantImage:  "quay.io/konveyor/kubevirt-datamover-plugin:latest",
+			wantImage:  "quay.io/konveyor/kubevirt-datamover-plugin:oadp-1.7",
 			setEnvVars: map[string]string{
-				"RELATED_IMAGE_KUBEVIRT_DATAMOVER_PLUGIN": "quay.io/konveyor/kubevirt-datamover-plugin:latest",
+				"RELATED_IMAGE_KUBEVIRT_DATAMOVER_PLUGIN": "quay.io/konveyor/kubevirt-datamover-plugin:oadp-1.7",
 			},
 		},
 		{

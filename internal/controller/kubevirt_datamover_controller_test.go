@@ -30,7 +30,7 @@ import (
 )
 
 const (
-	defaultKubevirtDatamoverImage = "quay.io/konveyor/kubevirt-datamover-controller:latest"
+	defaultKubevirtDatamoverImage = "quay.io/konveyor/kubevirt-datamover-controller:oadp-1.7"
 	// 90% of the default 1Gi memory limit, in bytes
 	expectedDefaultKubevirtDatamoverGoMemLimit = "966367638"
 )

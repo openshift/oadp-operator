@@ -317,7 +317,7 @@ metadata:
     categories: |
       Cloud Provider,Developer Tools,Modernization & Migration,OpenShift Optional,Storage
     certified: "false"
-    containerImage: quay.io/konveyor/oadp-operator:latest
+    containerImage: quay.io/konveyor/oadp-operator:oadp-1.7
     createdAt: "2025-02-28T20:03:54Z"
     description: OADP (OpenShift API for Data Protection) operator sets up and installs
       Data Protection Applications on the OpenShift platform.
@@ -345,7 +345,7 @@ metadata:
     operatorframework.io/arch.arm64: supported
     operatorframework.io/arch.ppc64le: supported
     operatorframework.io/arch.s390x: supported
-  name: oadp-operator.v99.0.0
+  name: oadp-operator.v1.7.0
   namespace: openshift-adp
 spec:
   apiservicedefinitions: {}
@@ -1510,42 +1510,42 @@ spec:
                 - name: FS_PV_HOSTPATH
                 - name: PLUGINS_HOSTPATH
                 - name: RELATED_IMAGE_VELERO
-                  value: quay.io/konveyor/velero:latest
+                  value: quay.io/konveyor/velero:oadp-1.7
                 - name: RELATED_IMAGE_OPENSHIFT_VELERO_PLUGIN
-                  value: quay.io/konveyor/openshift-velero-plugin:latest
+                  value: quay.io/konveyor/openshift-velero-plugin:oadp-1.7
                 - name: RELATED_IMAGE_VELERO_PLUGIN_FOR_AWS
-                  value: quay.io/konveyor/velero-plugin-for-aws:latest
+                  value: quay.io/konveyor/velero-plugin-for-aws:oadp-1.7
                 - name: RELATED_IMAGE_VELERO_PLUGIN_FOR_LEGACY_AWS
-                  value: quay.io/konveyor/velero-plugin-for-legacy-aws:latest
+                  value: quay.io/konveyor/velero-plugin-for-legacy-aws:oadp-1.7
                 - name: RELATED_IMAGE_VELERO_PLUGIN_FOR_MICROSOFT_AZURE
-                  value: quay.io/konveyor/velero-plugin-for-microsoft-azure:latest
+                  value: quay.io/konveyor/velero-plugin-for-microsoft-azure:oadp-1.7
                 - name: RELATED_IMAGE_VELERO_PLUGIN_FOR_GCP
-                  value: quay.io/konveyor/velero-plugin-for-gcp:latest
+                  value: quay.io/konveyor/velero-plugin-for-gcp:oadp-1.7
                 - name: RELATED_IMAGE_KUBEVIRT_VELERO_PLUGIN
-                  value: quay.io/konveyor/kubevirt-velero-plugin:latest
+                  value: quay.io/konveyor/kubevirt-velero-plugin:oadp-1.7
                 - name: RELATED_IMAGE_HYPERSHIFT_VELERO_PLUGIN
-                  value: quay.io/konveyor/hypershift-oadp-plugin:latest
+                  value: quay.io/konveyor/hypershift-oadp-plugin:oadp-1.7
                 - name: RELATED_IMAGE_MUSTGATHER
-                  value: quay.io/konveyor/oadp-must-gather:latest
+                  value: quay.io/konveyor/oadp-must-gather:oadp-1.7
                 - name: RELATED_IMAGE_NON_ADMIN_CONTROLLER
-                  value: quay.io/konveyor/oadp-non-admin:latest
+                  value: quay.io/konveyor/oadp-non-admin:oadp-1.7
                 - name: RELATED_IMAGE_VM_FILE_RESTORE_CONTROLLER
-                  value: quay.io/konveyor/oadp-vm-file-restore:latest
+                  value: quay.io/konveyor/oadp-vm-file-restore:oadp-1.7
                 - name: RELATED_IMAGE_VM_FILE_RESTORE_ACCESS
-                  value: quay.io/konveyor/oadp-vmfr-access:latest
+                  value: quay.io/konveyor/oadp-vmfr-access:oadp-1.7
                 - name: RELATED_IMAGE_VM_FILE_RESTORE_SSH
-                  value: quay.io/konveyor/oadp-vmfr-access-sshd:latest
+                  value: quay.io/konveyor/oadp-vmfr-access-sshd:oadp-1.7
                 - name: RELATED_IMAGE_VM_FILE_RESTORE_BROWSER
-                  value: quay.io/konveyor/oadp-vmfr-access-filebrowser:latest
+                  value: quay.io/konveyor/oadp-vmfr-access-filebrowser:oadp-1.7
                 - name: RELATED_IMAGE_CONSOLE_CLI_DOWNLOAD
-                  value: quay.io/konveyor/oadp-cli-binaries:latest
+                  value: quay.io/konveyor/oadp-cli-binaries:oadp-1.7
                 - name: RELATED_IMAGE_VMDP_CLI_DOWNLOAD
-                  value: quay.io/konveyor/oadp-vmdp-binaries:latest
+                  value: quay.io/konveyor/oadp-vmdp-binaries:oadp-1.7
                 - name: RELATED_IMAGE_KUBEVIRT_DATAMOVER_CONTROLLER
-                  value: quay.io/konveyor/kubevirt-datamover-controller:latest
+                  value: quay.io/konveyor/kubevirt-datamover-controller:oadp-1.7
                 - name: RELATED_IMAGE_KUBEVIRT_DATAMOVER_PLUGIN
-                  value: quay.io/konveyor/kubevirt-datamover-plugin:latest
-                image: quay.io/konveyor/oadp-operator:latest
+                  value: quay.io/konveyor/kubevirt-datamover-plugin:oadp-1.7
+                image: quay.io/konveyor/oadp-operator:oadp-1.7
                 imagePullPolicy: Always
                 livenessProbe:
                   httpGet:
@@ -1753,40 +1753,40 @@ spec:
   provider:
     name: Red Hat
   relatedImages:
-  - image: quay.io/konveyor/velero:latest
+  - image: quay.io/konveyor/velero:oadp-1.7
     name: velero
-  - image: quay.io/konveyor/openshift-velero-plugin:latest
+  - image: quay.io/konveyor/openshift-velero-plugin:oadp-1.7
     name: openshift-velero-plugin
-  - image: quay.io/konveyor/velero-plugin-for-aws:latest
+  - image: quay.io/konveyor/velero-plugin-for-aws:oadp-1.7
     name: velero-plugin-for-aws
-  - image: quay.io/konveyor/velero-plugin-for-legacy-aws:latest
+  - image: quay.io/konveyor/velero-plugin-for-legacy-aws:oadp-1.7
     name: velero-plugin-for-legacy-aws
-  - image: quay.io/konveyor/velero-plugin-for-microsoft-azure:latest
+  - image: quay.io/konveyor/velero-plugin-for-microsoft-azure:oadp-1.7
     name: velero-plugin-for-microsoft-azure
-  - image: quay.io/konveyor/velero-plugin-for-gcp:latest
+  - image: quay.io/konveyor/velero-plugin-for-gcp:oadp-1.7
     name: velero-plugin-for-gcp
-  - image: quay.io/konveyor/kubevirt-velero-plugin:latest
+  - image: quay.io/konveyor/kubevirt-velero-plugin:oadp-1.7
     name: kubevirt-velero-plugin
-  - image: quay.io/konveyor/hypershift-oadp-plugin:latest
+  - image: quay.io/konveyor/hypershift-oadp-plugin:oadp-1.7
     name: hypershift-velero-plugin
-  - image: quay.io/konveyor/oadp-must-gather:latest
+  - image: quay.io/konveyor/oadp-must-gather:oadp-1.7
     name: mustgather
-  - image: quay.io/konveyor/oadp-non-admin:latest
+  - image: quay.io/konveyor/oadp-non-admin:oadp-1.7
     name: non-admin-controller
-  - image: quay.io/konveyor/oadp-vm-file-restore:latest
+  - image: quay.io/konveyor/oadp-vm-file-restore:oadp-1.7
     name: vm-file-restore-controller
-  - image: quay.io/konveyor/oadp-vmfr-access:latest
+  - image: quay.io/konveyor/oadp-vmfr-access:oadp-1.7
     name: vm-file-restore-access
-  - image: quay.io/konveyor/oadp-vmfr-access-sshd:latest
+  - image: quay.io/konveyor/oadp-vmfr-access-sshd:oadp-1.7
     name: vm-file-restore-ssh
-  - image: quay.io/konveyor/oadp-vmfr-access-filebrowser:latest
+  - image: quay.io/konveyor/oadp-vmfr-access-filebrowser:oadp-1.7
     name: vm-file-restore-browser
-  - image: quay.io/konveyor/oadp-cli-binaries:latest
+  - image: quay.io/konveyor/oadp-cli-binaries:oadp-1.7
     name: console-cli-download
-  - image: quay.io/konveyor/oadp-vmdp-binaries:latest
+  - image: quay.io/konveyor/oadp-vmdp-binaries:oadp-1.7
     name: vmdp-cli-download
-  - image: quay.io/konveyor/kubevirt-datamover-controller:latest
+  - image: quay.io/konveyor/kubevirt-datamover-controller:oadp-1.7
     name: kubevirt-datamover-controller
-  - image: quay.io/konveyor/kubevirt-datamover-plugin:latest
+  - image: quay.io/konveyor/kubevirt-datamover-plugin:oadp-1.7
     name: kubevirt-datamover-plugin
-  version: 99.0.0
+  version: 1.7.0

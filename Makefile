@@ -1,6 +1,6 @@
 # TOOL VERSIONS
 # All version-related variables are defined here for easy maintenance
-DEFAULT_VERSION := 99.0.0
+DEFAULT_VERSION := 1.7.0
 VERSION ?= $(DEFAULT_VERSION) # the version of the operator
 OPERATOR_SDK_VERSION ?= v1.35.0
 ENVTEST_K8S_VERSION = 1.32 #refers to the version of kubebuilder assets to be downloaded by envtest binary # Kubernetes version from OpenShift 4.19.x
@@ -9,8 +9,8 @@ KUSTOMIZE_VERSION ?= v5.2.1
 CONTROLLER_TOOLS_VERSION ?= v0.16.5
 # Also defined in build/Dockerfile.catalog — keep in sync
 OPM_VERSION ?= v1.68.0
-BRANCH_VERSION = oadp-dev
-PREVIOUS_CHANNEL ?= oadp-1.5
+BRANCH_VERSION = oadp-1.7
+PREVIOUS_CHANNEL ?= oadp-1.6
 PREVIOUS_CHANNEL_GO_VERSION ?= 1.23
 # Extract the toolchain directive from go.mod
 GO_TOOLCHAIN_VERSION := $(shell grep -E "^toolchain" go.mod | awk '{print $$2}')
@@ -20,7 +20,7 @@ GO_TOOLCHAIN_VERSION := $(shell grep -E "^toolchain" go.mod | awk '{print $$2}')
 # To re-generate a bundle for other specific channels without changing the standard setup, you can:
 # - use the CHANNELS as arg of the bundle target (e.g make bundle CHANNELS=candidate,fast,stable)
 # - use environment variables to overwrite this value (e.g export CHANNELS="candidate,fast,stable")
-CHANNELS = "dev"
+CHANNELS = "stable"
 ifneq ($(origin CHANNELS), undefined)
 BUNDLE_CHANNELS := --channels=$(CHANNELS)
 endif
@@ -30,7 +30,7 @@ endif
 # To re-generate a bundle for any other default channel without changing the default setup, you can:
 # - use the DEFAULT_CHANNEL as arg of the bundle target (e.g make bundle DEFAULT_CHANNEL=stable)
 # - use environment variables to overwrite this value (e.g export DEFAULT_CHANNEL="stable")
-DEFAULT_CHANNEL = "dev"
+DEFAULT_CHANNEL = "stable"
 ifneq ($(origin DEFAULT_CHANNEL), undefined)
 BUNDLE_DEFAULT_CHANNEL := --default-channel=$(DEFAULT_CHANNEL)
 endif
@@ -59,7 +59,7 @@ ifeq ($(USE_IMAGE_DIGESTS), true)
 endif
 
 # Image URL to use all building/pushing image targets
-IMG ?= quay.io/konveyor/oadp-operator:latest
+IMG ?= quay.io/konveyor/oadp-operator:oadp-1.7
 
 # TTL_DURATION defines the time-to-live for temporary images pushed to ttl.sh
 # The maximum allowed value by ttl.sh is 24h. Default is 1h.
@@ -1033,11 +1033,11 @@ HCP_EXTERNAL_ARGS ?= ""
 TEST_CLI ?= false
 SKIP_MUST_GATHER   ?= false
 MUST_GATHER_REPO   ?=
-MUST_GATHER_BRANCH ?= oadp-dev
+MUST_GATHER_BRANCH ?= oadp-1.7
 ifneq ($(MUST_GATHER_REPO),)
 MUST_GATHER_IMAGE  ?= ttl.sh/oadp-must-gather-$(MUST_GATHER_BRANCH)-$(GIT_REV):$(TTL_DURATION)
 else
-MUST_GATHER_IMAGE  ?= quay.io/konveyor/oadp-must-gather:latest
+MUST_GATHER_IMAGE  ?= quay.io/konveyor/oadp-must-gather:oadp-1.7
 endif
 TEST_UPGRADE ?= false
 FAIL_FAST ?= true
@@ -1156,7 +1156,7 @@ test-e2e-cleanup: login-required
 	rm -rf $(SETTINGS_TMP)
 
 .PHONY: update-non-admin-manifests
-update-non-admin-manifests: NON_ADMIN_CONTROLLER_IMG?=quay.io/konveyor/oadp-non-admin:latest
+update-non-admin-manifests: NON_ADMIN_CONTROLLER_IMG?=quay.io/konveyor/oadp-non-admin:oadp-1.7
 update-non-admin-manifests: yq ## Update Non Admin Controller (NAC) manifests shipped with OADP, from NON_ADMIN_CONTROLLER_PATH
 ifeq ($(NON_ADMIN_CONTROLLER_PATH),)
 	$(error You must set NON_ADMIN_CONTROLLER_PATH to run this command)
@@ -1177,10 +1177,10 @@ endif
 	@make bundle
 
 .PHONY: update-vmfr-manifests
-update-vmfr-manifests: VMFR_CONTROLLER_IMG?=quay.io/konveyor/oadp-vm-file-restore:latest
-update-vmfr-manifests: VMFR_ACCESS_IMG?=quay.io/konveyor/oadp-vmfr-access:latest
-update-vmfr-manifests: VMFR_SSH_IMG?=quay.io/konveyor/oadp-vmfr-access-sshd:latest
-update-vmfr-manifests: VMFR_BROWSER_IMG?=quay.io/konveyor/oadp-vmfr-access-filebrowser:latest
+update-vmfr-manifests: VMFR_CONTROLLER_IMG?=quay.io/konveyor/oadp-vm-file-restore:oadp-1.7
+update-vmfr-manifests: VMFR_ACCESS_IMG?=quay.io/konveyor/oadp-vmfr-access:oadp-1.7
+update-vmfr-manifests: VMFR_SSH_IMG?=quay.io/konveyor/oadp-vmfr-access-sshd:oadp-1.7
+update-vmfr-manifests: VMFR_BROWSER_IMG?=quay.io/konveyor/oadp-vmfr-access-filebrowser:oadp-1.7
 update-vmfr-manifests: yq ## Update VM File Restore (VMFR) manifests shipped with OADP, from VMFR_CONTROLLER_PATH
 ifeq ($(VMFR_CONTROLLER_PATH),)
 	$(error You must set VMFR_CONTROLLER_PATH to run this command)
@@ -1205,7 +1205,7 @@ endif
 	@make bundle
 
 .PHONY: update-kubevirt-datamover-manifests
-update-kubevirt-datamover-manifests: KUBEVIRT_DATAMOVER_CONTROLLER_IMG?=quay.io/konveyor/kubevirt-datamover-controller:latest
+update-kubevirt-datamover-manifests: KUBEVIRT_DATAMOVER_CONTROLLER_IMG?=quay.io/konveyor/kubevirt-datamover-controller:oadp-1.7
 update-kubevirt-datamover-manifests: yq ## Update KubeVirt Datamover Controller RBAC manifests shipped with OADP, from KUBEVIRT_DATAMOVER_PATH
 ifeq ($(KUBEVIRT_DATAMOVER_PATH),)
 	$(error You must set KUBEVIRT_DATAMOVER_PATH to run this command)

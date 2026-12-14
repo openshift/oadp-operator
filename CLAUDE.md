@@ -103,8 +103,8 @@ E2E tests require these environment variables:
 
 **Operator Configuration**:
 
-- `IMG`: Custom operator image (default: `quay.io/konveyor/oadp-operator:latest`)
-- `VERSION`: Override version (default: `99.0.0`)
+- `IMG`: Custom operator image (default: `quay.io/konveyor/oadp-operator:oadp-1.7`)
+- `VERSION`: Override version (default: `1.7.0`)
 - `OADP_TEST_NAMESPACE`: Namespace for operator (default: `openshift-adp`)
 
 **Image Build and Registry**:
@@ -122,11 +122,11 @@ E2E tests require these environment variables:
 
 **Upstream Repository**: `openshift/oadp-operator`
 
-**IMPORTANT - Pull Request Target**: Always target `oadp-dev` branch for PRs, NOT `main`
+**IMPORTANT - Pull Request Target**: Always target `oadp-1.7` branch for PRs, NOT `main`
 
 **Branch Structure**:
 
-- Development branch: `oadp-dev` (target for all PRs)
+- Development branch: `oadp-1.7` (target for all PRs)
 - Release branches: `oadp-major.minor` (e.g., `oadp-1.4`, `oadp-1.5`)
 - Many remote branches from various contributors exist
 
@@ -195,7 +195,7 @@ When making changes, always consider the multi-cloud nature of the operator and 
 E2E tests in presubmit CI are automatically triggered via OpenShift's Prow infrastructure:
 
 **CI Configuration**: Tests are defined in the [openshift/release](https://github.com/openshift/release) repository at:
-- `ci-operator/config/openshift/oadp-operator/openshift-oadp-operator-oadp-dev__4.20.yaml`
+- `ci-operator/config/openshift/oadp-operator/openshift-oadp-operator-oadp-1.7__4.20.yaml`
 
 **Test Container Image**: The `test-oadp-operator` image is built from [build/ci-Dockerfile](build/ci-Dockerfile), which:
 - Uses `quay.io/konveyor/builder` as the base image
@@ -204,7 +204,7 @@ E2E tests in presubmit CI are automatically triggered via OpenShift's Prow infra
 - Provides the runtime environment for executing E2E tests in CI
 
 **How it works**:
-1. When a PR is opened against `oadp-dev`, Prow automatically triggers configured test jobs
+1. When a PR is opened against `oadp-1.7`, Prow automatically triggers configured test jobs
 2. The ci-Dockerfile builds a test container with all necessary dependencies
 3. E2E tests run inside this container against a provisioned OpenShift cluster
 4. Test results are reported back to the PR
