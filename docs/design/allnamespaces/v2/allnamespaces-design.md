@@ -1,221 +1,168 @@
-# AllNamespaces install mode and multi-tenant OADP in OpenShift
+# Enabling `AllNamespaces` and multi-tenancy for OADP Operator
 
 **Status:** Draft for OADP 1.7 (v2, supersedes [allnamespaces-multitenancy-design.md](../allnamespaces-multitenancy-design.md) when promoted)
 
-**Audience:** OADP engineers and reviewers
-
-> This document is one of four stories. If you arrived expecting the *why*,
-> start at [background.md](background.md); if you came for the security math,
-> jump to [tenant-trust-model.md](tenant-trust-model.md); if you need the
-> migration path, that is [multi-install-migration.md](multi-install-migration.md).
-> This document is the engineering answer — how the operator actually works.
-
-## How to read this
-
-Reading path for a reviewer: this document, then `tenant-trust-model.md`.
-For the OLM wiring detail: [install-mode-wiring.md](../install-mode-wiring.md).
-For the user-facing guide to the allowlist: `docs/config/tenant_namespace_allowlist.md`
-(implementation branch).
-
-```mermaid
-flowchart LR
-    OLM[OLM install model<br/>one operator per install] --> MN[Need: many tenants, one operator]
-    CVE[CVE-2026-133354<br/>role aggregation] --> TR[Tenant trust model]
-    MN --> Design
-    TR --> Design
-    subgraph Design[AllNamespaces design]
-        direction TB
-        A[Install mode and identity<br/>install modes · namespace resolution<br/>tenant RBAC and workload identity]
-        B[The gate<br/>allowlist · denial contract<br/>tenant boundary layer]
-        C[Operands and cache<br/>singleton datamover · NAC/VMFR<br/>cache scope]
-    end
-    Design --> Mig[Migration runbook]
-```
-
-The design exists to answer three questions, in order:
-
-1. **Who installs this, and how?** — §3
-2. **Who is allowed to make it reconcile?** — §4
-3. **What may it run, once allowed?** — §5
-
-Scope is the frame those three answers fit inside (§2); §6–§9 is what the
-answers add up to.
-
 ## 1. Summary
 
-One operator per install. That is the OLM reality this design lives inside,
-and the reason a customer running several tenants today installs OADP several
-times — once per namespace, once per tenant.
+OADP today (1.6) ships `OwnNamespace`: the operator restricts its cache and reconciliation to its install namespace (`openshift-adp` by default).
+A customer running multiple tenants installs the operator multiple times.
 
-1.7 ships a dual-mode CSV so that one operator can serve all of them at once.
-`OwnNamespace` is unchanged. `AllNamespaces` lets one operator reconcile
-`DataProtectionApplication` (DPA), `DataProtectionTest` (DPT), and
-`CloudStorage` across multiple namespaces — but reconciliation only happens
-for namespaces a cluster admin has put on the tenant allowlist.
+1.7 keeps `OwnNamespace` and adds `AllNamespaces`, so one operator can reconcile DPAs, DPTs, and CloudStorages across many namespaces.
+Reconciliation is gated by a cluster-admin-controlled allowlist; custom resources in namespaces outside the allowlist are stamped `NamespaceNotAllowed` and not reconciled.
 
-Each DPA deploys its own Velero and NodeAgent in its own namespace. The
-operator is one per installation, lives in the install namespace, and builds
-a per-tenant identity layer OLM never gives it. The allowlist decides which
-tenant CRs may reconcile; the operator creates the per-tenant RBAC they need.
+The design is laid out in five parts:
 
-## 2. Scope
+1. **Install Mode** — who decides the mode, and how the operator knows what it is (§3)
+2. **Identity and RBAC Model** — what the operator creates and binds per tenant (§4)
+3. **Tenant allowlist and gating** — the one control point for reconciliation (§5)
+4. **Operands** — what the operator may run in tenant namespaces (§6)
+5. **Performance (Caching)** — how much of the cluster the cache may hold (§7)
 
-In scope: the dual-mode CSV; operator namespace resolution; per-DPA workload
-identity and RBAC; the tenant namespace allowlist and the reconcile gate;
-manager cache scope (including the open decision); singleton and
-operator-namespace-only operands; the tenant trust model and its security
-consequences (in summary form — the full argument is
-[tenant-trust-model.md](tenant-trust-model.md)).
+## 2. Goals and Non-goals
 
-Out of scope: OLMv1 migration mechanics; per-tenant PSA labeling, CLI/VMDP
-setup, and resource quotas; automatic migration of existing OwnNamespace
-installs; admission-time rejection (designed, deferred — see §8).
+### Goals
 
-## 3. Install mode and identity
+1. Enable `AllNamespaces` install mode alongside the existing `OwnNamespace` install mode — without regressing OwnNamespace behavior.
+2. Manage per-tenant RBAC for tenant namespaces; OLM creates RBAC only for the install namespace.
+3. Gate tenant-namespace reconciliation behind an admin-controlled allowlist (default-deny).
+4. Scope operands to operator-namespace-only or singletons where sharing is not safe.
+5. Address the manager's memory footprint on multi-tenant clusters.
+6. A tenant trust model [tenant-trust-model.md](tenant-trust-model.md).
 
-```mermaid
-flowchart LR
-    subgraph OLM[Install]
-        OG[OperatorGroup] --> CSV[CSV]
-        CSV --> OP[OADP operator Deployment]
-    end
-    subgraph Tenant[Tenant namespace]
-        DPA[DPA]
-        Workloads[Velero and operands]
-    end
-    DPA --> OP
-    OP --> GATE[tenant boundary layer]
-    GATE --> CM[(oadp-tenant-namespace-allowlist)]
-    GATE -->|allow| SA[velero SA and per-namespace CRB]
-    SA --> Workloads
-```
+### Non-Goals
 
-The whole model in one picture: OLM owns the install namespace, the tenant
-DPA owns the workloads, the gate is the only control point between them.
+1. Migration to `AllNamespaces` (see the migration runbook).
+2. Migration to OLMv1.
+3. Admission-time rejection in 1.7.
+4. Scoping the tenant CRDs into a namespace-scoped cache — they stay cluster-wide so the denial path works.
+5. Any behavior change to OwnNamespace installs.
 
-### 3.1 Install modes and operator namespace resolution
+## 3. Install Mode
 
-The CSV declares both modes. The OperatorGroup picks the active one — that is
-the entire install-mode decision, and it costs the operator nothing to keep
-both on the table.
+Both install modes ship in 1.7.
+The OperatorGroup picks between them at install time, and the choice is fixed for the pod's lifetime.
+This section covers who decides, and what the operator does in each mode.
 
-Two environment variables, set by OLM in every install mode, answer the two
-questions the rest of the design keeps needing:
+### 3.1 The decision
 
-- **`WATCH_NAMESPACE` — which install mode** (set from
-  `olm.targetNamespaces`): a namespace name means `OwnNamespace`; `""`
-  means `AllNamespaces`; unset is a configuration error. It is read for
-  install-mode detection and, as a fallback when `OPERATOR_NAMESPACE` is
-  unset, by the STS credential flow. It is never used to look up cluster
-  objects.
-- **`OPERATOR_NAMESPACE` — where the operator lives** (the pod's
-  `metadata.namespace` via fieldRef): always the install namespace, never
-  empty. PSA labeling, CLI/VMDP setup, the tenant allowlist ConfigMap, STS
-  credential creation — all of it locates the operator through this one
-  variable.
+The CSV declares both modes `supported: true`.
+The OperatorGroup decides which one you get: `targetNamespaces` present ⇒ `OwnNamespace`, absent ⇒ `AllNamespaces`.
+OLM stamps the choice on the pod as the `olm.targetNamespaces` annotation.
+Two env vars deliver it to the operator:
 
-Rule of thumb: `WATCH_NAMESPACE` picks the mode; `OPERATOR_NAMESPACE` locates
-the pod.
+- `WATCH_NAMESPACE` — wired to that annotation. A namespace ⇒ `OwnNamespace`; `""` (annotation absent) ⇒ `AllNamespaces`; unset ⇒ the operator refuses to start.
+- `OPERATOR_NAMESPACE` — wired to the pod's own namespace. Always set; in `AllNamespaces` it is mandatory, and missing/empty ⇒ the operator refuses to start.
 
-### 3.2 Identity and RBAC model
+Failure contract, on purpose: the operator never guesses its own namespace.
+`AllNamespaces` + missing `OPERATOR_NAMESPACE` ⇒ refuses to start.
+`OwnNamespace` + unset `WATCH_NAMESPACE` ⇒ refuses to start.
 
-OLM will not create a ServiceAccount for a tenant. Install one operator and
-all the cluster has is one namespace's worth of identities — nothing for a
-tenant DPA to run as. So the operator builds that layer itself, per DPA, and
-the RBAC model is shaped entirely by this fact.
+### 3.2 OwnNamespace
 
-OLM creates CSV-declared ServiceAccounts in the install namespace only, and
-creates RBAC from `permissions` (namespaced Roles/RoleBindings) and
-`clusterPermissions` (cluster ClusterRoles/CRBs). In AllNamespaces mode the
-`permissions` Role/RoleBinding is lifted to a same-named ClusterRole/CRB on
-top. None of that reaches a tenant namespace.
+OLM installs the operator into a namespace and scopes everything to it.
+The pod starts with `WATCH_NAMESPACE=<ns>`.
+The operator builds a **namespace-scoped cache** and reconciles `DataProtectionApplication`, `DataProtectionTest`, and `CloudStorage` custom resources in that namespace only.
+Foreign custom resources are invisible — not denied, not cached, not stamped.
+OLM-created identities are sufficient, so the operator is self-sufficient in this mode.
+This is the 1.6 behavior; existing installs upgrade into it unchanged.
 
-The operator owns exactly one stable ClusterRole, `oadp-velero`, whose rules
-mirror the CSV `clusterPermissions` for the `velero` ServiceAccount (including
-`securitycontextconstraints use privileged`). A contract test keeps the Go
-rules and the CSV in sync — drift would hand tenant workloads the wrong
-permissions. The operator's own RBAC on `clusterroles` is scoped to
-`bind`/`patch`/`update` with `resourceNames: [oadp-velero]`; `escalate`
-remains unscoped because the create path carries no object name.
+### 3.3 AllNamespaces
 
-Tenant identity per DPA:
+OLM installs the operator globally.
+The pod starts with `WATCH_NAMESPACE=""` and `OPERATOR_NAMESPACE` set to its own namespace.
+The operator builds a **split cache** (§7) that sees every tenant custom resource in the cluster.
+It reconciles only namespaces on the tenant allowlist — others are stamped `NamespaceNotAllowed` and skipped (§5).
+Because OLM creates nothing for tenants, the operator builds each tenant's workload identity itself (§4), and tenant operand behavior is constrained (§6).
+
+### 3.4 What stays the same
+
+Images, CRDs, operand versions, webhooks, and install-namespace RBAC are identical in both modes.
+Only the scope of visibility and the scope of action differ.
+Upgrading an existing 1.6 install to `AllNamespaces` is an upgrade of the CSV followed by swapping the OperatorGroup to global (see [upgrade-failure-analysis.md](../upgrade-failure-analysis.md)).
+
+### 3.5 Wiring
+
+Annotation origin, OLM rendering, upgrade behavior, full env-var mechanics → [install-mode-wiring.md](../install-mode-wiring.md).
+
+## 4. Identity and RBAC Model
+
+OLM creates identities for exactly one namespace — the install namespace.
+Tenant namespaces get nothing.
+So the operator builds the tenant identity layer itself, per DPA.
+
+### 4.1 What OLM provides — and where it stops
+
+| Object | Created by OLM | Reaches a tenant namespace? |
+|---|---|---|
+| ServiceAccounts (operator, velero, NAC, VMFR) | yes, install ns only | no |
+| `permissions` → namespaced Roles/RoleBindings | install ns only | no |
+| `clusterPermissions` → ClusterRoles/CRBs | cluster-wide, tied to install-ns SAs | no |
+| Same `permissions` lifted to ClusterRole/CRB in `AllNamespaces` mode | cluster-wide, still tied to install ns | no |
+
+OLM creates nothing for tenant namespaces.
+All tenant identities are operator-created.
+
+### 4.2 The identity layer, per DPA
 
 | Object | Created by | Owners | Lifetime |
 |---|---|---|---|
-| `velero` ServiceAccount (tenant ns) | Operator | DPA (`SetControllerReference`) | DPA deletion |
+| `velero` ServiceAccount (tenant ns) | Operator | DPA (`ownerRef`) | DPA deletion |
 | `oadp-velero-<ns>` ClusterRoleBinding | Operator | none (cluster-scoped) | DPA deletion, allowlist revocation, or stale-binding cleanup |
 | `oadp-velero` ClusterRole | Operator | none (shared) | never deleted; shared by all DPAs |
 | Velero Deployment / NodeAgent DaemonSet | Operator | DPA | operand disable or DPA deletion |
 
-Kubevirt-datamover uses the `velero` ServiceAccount and adds no separate
-identity. NAC and VMFR are **operator-namespace-only**; they have no tenant
-ServiceAccount, ClusterRole, or binding, ever — their identities are
-OLM-owned in the install namespace.
+Kubevirt-datamover runs as `velero`; no separate identity.
+NAC and VMFR get none, ever — operator-namespace-only, identities OLM-owned.
 
-```mermaid
-sequenceDiagram
-    participant DPA
-    participant TenantDPA as Tenant DPA
-    participant Operator
-    participant RBAC
-    participant Workload
+### 4.3 One stable ClusterRole, and the operator can't widen it
 
-    DPA->>Operator: Enable NAC or VMFR (operator namespace)
-    Note over Operator: OLM-owned SA/RBAC already exist there, nothing to create
-    Operator->>Workload: Create Deployment
+The operator owns exactly one ClusterRole, `oadp-velero`, mirroring the CSV `clusterPermissions` for the `velero` ServiceAccount (including `securitycontextconstraints use privileged`).
+A contract test keeps the Go rules and the CSV in sync; drift means wrong tenant permissions.
 
-    DPA->>Operator: Disable NAC or VMFR
-    Operator->>Workload: Delete Deployment
+The operator's own RBAC on `clusterroles` is scoped to `bind` / `patch` / `update` with `resourceNames: [oadp-velero]`; `escalate` stays unscoped only because the create path carries no object name.
 
-    TenantDPA->>Operator: Enable NAC or VMFR
-    Note over Operator: OperandNotAllowed, the operand is not reconciled
+### 4.4 Revocation is eviction, not pause
 
-    DPA->>Operator: Delete DPA
-    Operator->>RBAC: SA garbage-collected through ownerRef
-    Operator->>RBAC: CRB cleanup is best-effort
-```
+Removing a namespace from the allowlist deletes its workload CRBs (`oadp-velero-<ns>` and legacy NAC/VMFR bindings) whenever the operator observes them.
+Velero and NodeAgent keep running but lose cluster access until the namespace is re-allowlisted.
+ServiceAccounts and the shared `oadp-velero` ClusterRole are not deleted.
 
-Revocation is the design's hard line. Removing a namespace from the allowlist
-is not a pause; it is an eviction. The stale-binding cleanup deletes the
-namespace's workload CRBs (`oadp-velero-<ns>`, and legacy
-`oadp-non-admin-controller-<ns>` / `oadp-vm-file-restore-controller-manager-<ns>`
-bindings) whenever it observes them. Velero and NodeAgent keep running but
-lose cluster access until the namespace is re-allowlisted. Workloads, SAs,
-and the stable `oadp-velero` ClusterRole are not deleted.
+### 4.5 Why tenants can't widen what they get
 
-Identity exists — but who is allowed to *use* it?
+Tenant DPAs reconcile with release images.
+`spec.unsupportedOverrides` is ignored outside the operator namespace (`UnsupportedOverridesIgnored`, `OperandNotAllowed`).
+A tenant can never run its own velero image with cluster-admin RBAC.
 
-## 4. The gate
+Identity layer, done.
+But identity existing isn't permission to act — §5 decides who may use it.
 
-The gate is the answer to the only question that matters in multi-tenant
-OADP: may this namespace make the operator act?
+## 5. Tenant allowlist and gating
 
-### 4.1 Tenant namespace allowlist
+Tenant namespaces need permission to make the operator act.
+So reconciliation is gated by a namespace allowlist that the cluster admin controls.
 
-The allowlist — ConfigMap `oadp-tenant-namespace-allowlist` in the operator
-namespace, key `namespaces` — is the control point for multi-tenant
-AllNamespaces. It decides which tenant CRs may reconcile, which tenant
-workload identities the operator creates, and which namespaces the cache
-needs to watch (the cache scope itself is an open decision, §8).
+### 5.1 The allowlist
 
-Rules, in the order they matter:
+The allowlist lives in a ConfigMap called `oadp-tenant-namespace-allowlist` in the operator namespace.
+Its key is `namespaces`, and the value is a comma- or newline-separated list of namespace names.
+Only the cluster admin may edit it.
+If the ConfigMap is missing or empty, the operator treats it as "no tenants" — a fresh `AllNamespaces` install therefore reconciles only the operator namespace until an admin adds one.
+If the ConfigMap is deleted, the operator recreates the empty default, so there is always a file for the admin to edit.
+In `OwnNamespace` mode the ConfigMap isn't used at all; the mode itself scopes reconciliation.
 
-- The operator namespace is **always implicitly allowed**. The ConfigMap
-  cannot remove it, and it is not consulted in OwnNamespace mode.
-- The ConfigMap is created empty on first reconcile when missing, and is
-  never overwritten. Missing ConfigMap, missing key, or empty key means no
-  tenants — that is the default, not an error. If it is deleted, the
-  operator recreates the empty default.
-- The allowlist is evaluated at the top of every reconcile, before any
-  validation or network call. A CR in a denied namespace is reconciled no
-  further and is stamped with `NamespaceNotAllowed`: DPA →
-  `Reconciled=False`, DPT → `Status.Phase=Denied`, CloudStorage →
-  `BucketReady=False`. All three carry the same reason string.
-- Denial is convergence, not rejection: CR updates in a denied namespace are
-  accepted by the API, and the CR reconciles as soon as its namespace is
-  allowlisted (no rollout required).
-- All three controllers watch the ConfigMap and re-enqueue their own CRs
-  when it changes.
+The allowlist is checked at the top of every reconcile, before validation and before any network call.
+A custom resource in a namespace that isn't on the list gets the denial stamp written to its status and the reconciler returns without doing anything else.
+
+| CRD | Denial surface | Reason |
+|---|---|---|
+| `DataProtectionApplication` | `Reconciled=False` | `NamespaceNotAllowed` |
+| `DataProtectionTest` | `Status.Phase=Denied` + `Status.ErrorMessage` | `NamespaceNotAllowed` |
+| `CloudStorage` | `BucketReady=False` | `NamespaceNotAllowed` |
+
+A denied custom resource stays in the cluster untouched.
+When the namespace is added to the allowlist, the next reconcile works on it — no changes needed.
+All three controllers watch the ConfigMap so edits take effect on the next reconcile, not on pod restart.
+Every deny also bumps `oadp_tenant_gate_denied_total{controller=...}` and emits an event.
 
 ```mermaid
 flowchart LR
@@ -230,134 +177,36 @@ flowchart LR
     GATE -->|deny| NS[NamespaceNotAllowed: condition or phase, metric, event]
 ```
 
-*One gate, three controllers: the same allowlist decision serves DPA, DPT, and
-CloudStorage; every denial carries `NamespaceNotAllowed`.*
+*One gate, three controllers — the same allowlist decision, the same denial, the same reason string.*
 
-```mermaid
-sequenceDiagram
-    participant Admin
-    participant CM as Tenant allowlist ConfigMap
-    participant Operator
-    participant API as Kubernetes API
-    participant Tenant as Tenant namespace
-    participant Cluster as Cluster-scoped
-    participant Workload
+### 5.2 The gate is one component, not three
 
-    Admin->>CM: Configure allowed tenant namespaces
-    Note over Tenant,Cluster: Tenant namespace is empty
-    Admin->>API: Create DPA in tenant namespace
-    Operator->>CM: Read tenant allowlist
-    Operator->>Operator: Check namespace
+All three controllers call the same gate rather than carrying their own copies of the check, so the decision can't drift between them.
+The gate owns the mechanics: parsing the ConfigMap, adding the operator namespace implicitly, creating or recreating the default empty ConfigMap, emitting the gate metric, and stamping the denial onto the right surface for each CRD.
 
-    alt Namespace not allowed
-        Operator->>API: Set Reconciled=False, NamespaceNotAllowed
-        Note over Tenant: No SA, RBAC, or workload is created
-    else Namespace allowed
-        Operator->>API: Create velero ServiceAccount
-        API-->>Tenant: SA velero, ownerRef to DPA
-        Operator->>API: Ensure stable ClusterRole oadp-velero
-        API-->>Cluster: ClusterRole oadp-velero, shared by DPAs
-        Operator->>API: Create CRB oadp-velero-tenant-a
-        API-->>Cluster: CRB subject tenant-a/velero
-        Operator->>API: Create Velero and NodeAgent
-        API-->>Tenant: Deployment and DaemonSet
-        Workload->>API: Pod uses SA velero
-        API-->>Workload: Authorized through SA, CRB, and ClusterRole
-    end
+Controllers depend on the gate's interface, not on the ConfigMap itself, so the policy source could change later without touching them.
+The gate doesn't do operand RBAC, singleton semantics, or admission authoring — it's just the point where the allowlist decision is enforced at runtime.
 
-    Note over Operator: NAC and VMFR are operator-namespace-only, no tenant SA/ClusterRole/CRB is ever created for them
-```
+The gate says yes.
+§6 covers what runs then.
 
-*The happy and unhappy paths for a tenant DPA: allowlisted means the operator
-creates the velero SA and binds it, and the workload runs; denied means the
-namespace stays untouched.*
+## 6. Operands
 
-```mermaid
-sequenceDiagram
-    participant Admin
-    participant CM as tenant allowlist ConfigMap
-    participant Tenant
-    participant Operator
-    participant DPA
-    participant RBAC
-    participant Workload
+The gate says yes — but a tenant enabling an operand doesn't automatically get it.
+Every operand has a behavior model, and most of them don't cross the boundary at all.
 
-    Admin->>CM: Set allowed tenant namespaces
-    Tenant->>DPA: Create DPA in tenant namespace
-    Operator->>CM: Read allowlist
-    Operator->>Operator: Check namespace
+### 6.1 Singleton vs operator-namespace-only
 
-    alt Namespace allowed
-        Operator->>RBAC: Create per-DPA SA and CRB
-        Operator->>Workload: Reconcile Velero and operands
-    else Namespace not allowed
-        Operator->>DPA: Reconciled=False, NamespaceNotAllowed
-        Note over Operator: No SA, RBAC, or workload is created
-    end
-```
+NAC watches `NonAdminBackup`s cluster-wide and routes them to the velero in its own namespace.
+Hand it to a tenant and that tenant can read every non-admin backup on the cluster, including the enforcement specs.
+So NAC and VMFR are operator-namespace-only.
+A tenant DPA that enables them isn't rejected — the operand is skipped (`OperandNotAllowed`) and the rest of the DPA reconciles normally.
+Tenants never get NAC/VMFR identities or bindings.
 
-*The same contract, compressed: allowed triggers SA/CRB creation and
-reconciliation; denied sets `NamespaceNotAllowed` and creates nothing.*
-
-```mermaid
-flowchart TD
-    REQ([Reconcile request]) --> NS{namespace}
-    NS -->|operator namespace| ALLOW[Allow]
-    NS -->|not operator namespace| MODE{install mode}
-    MODE -->|OwnNamespace| DENY
-    MODE -->|AllNamespaces| CM[(Read allowlist ConfigMap)]
-    CM -->|namespaces key missing or empty| DENY[Deny]
-    CM -->|namespace not listed| DENY
-    CM -->|namespace listed| ALLOW
-    DENY --> STAMP[Stamp denial, bump oadp_tenant_gate_denied_total, emit event]
-    STAMP --> DONE[Return; CR not reconciled]
-    ALLOW --> GO[Reconcile]
-```
-
-*The gate as a decision tree: the operator namespace always allows;
-everything else needs AllNamespaces install mode and a listed entry in the
-ConfigMap — otherwise the CR is stamped and skipped.*
-
-### 4.2 The gate is one component, not three
-
-The gate is not three copies of the same check in three controllers. It is
-one gate, one contract, one decision point — parsing the allowlist, the
-implicit operator namespace, the default ConfigMap create/recreate, gate
-metrics (`oadp_tenant_gate_denied_total{controller=...}`), and the
-denial-status stamps (`Reconciled=False` for DPA, `Status.Phase=Denied` for
-DPT, `BucketReady=False` for CloudStorage — all reason `NamespaceNotAllowed`).
-Any code path that reads a tenant CR passes through the gate before acting;
-watch/predicate paths only enqueue and their reconciles re-evaluate it.
-
-Controllers depend on the boundary's interface, not on the ConfigMap
-implementation, so the policy source can change (ConfigMap → a future policy
-CRD) without touching them. And the boundary is not responsible for operand
-RBAC, singleton semantics, or admission policy authoring — it is the runtime
-enforcement point, nothing more.
-
-The gate says yes. What runs?
-
-## 5. Operands and cache
-
-### 5.1 Operands: one singleton, two operator-namespace-only
-
-Not every operand behaves the same way, and the difference is deliberate.
-
-The Non-Admin Controller watches NonAdminBackups cluster-wide and routes
-them to the Velero in its own namespace. Hand it to a tenant and that tenant
-reads every non-admin backup on the cluster — including the enforcement
-specs — with one identity. So NAC and VMFR are operator-namespace-only. A
-tenant DPA that enables either is not rejected; the operand is skipped with
-`OperandNotAllowed` and the rest of the DPA reconciles normally. Tenants
-never get NAC/VMFR identities or bindings, period.
-
-Kubevirt-datamover is the exception, and it is a considered one. It creates
-data-migration objects only for its own DPA, so sharing it across tenants
-via first-come-first-served is safe in a way that NAC would never be. The
-first allowlisted DPA to enable it wins; the loser gets the operand rejected
-with `SingletonAlreadyOwned` (condition False) and reconciles the rest of
-its DPA normally. Ownership is re-evaluated on every reconcile — a losing
-DPA can claim the singleton once the owner is gone.
+Kubevirt-datamover is the considered exception.
+It creates objects only for its own DPA, so sharing one instance across tenants via first-come-first-served is safe.
+The first allowlisted DPA to enable it wins; losers get `SingletonAlreadyOwned` on the operand and reconcile everything else normally.
+Ownership is re-evaluated on every reconcile, so a loser can claim once the owner is gone.
 
 ```mermaid
 sequenceDiagram
@@ -378,132 +227,148 @@ sequenceDiagram
     Note over DPA_B: On next reconcile, may claim kubevirt-datamover
 ```
 
-One more tenant-side rule sits alongside the singleton model: a tenant DPA's
-`spec.unsupportedOverrides` — keys that exist to run arbitrary images as
-velero or node-agent — are ignored outside the operator namespace. The DPA
-reconciles with release images and reports `UnsupportedOverridesIgnored`
-(reason `OperandNotAllowed`) with an event.
+### 6.2 Operand behavior matrix
 
-### 5.2 Manager cache
+| Operand | In a tenant namespace | Identity |
+|---|---|---|
+| Velero | deploys per DPA | `velero` ServiceAccount + `oadp-velero-<ns>` CRB |
+| NodeAgent | deploys per DPA | same ServiceAccount |
+| Kubevirt-datamover | singleton FCFS; losers get `SingletonAlreadyOwned` and reconcile the rest normally | `velero` SA |
+| Non-Admin Controller | operator-namespace-only; operand skipped in tenants | none (OLM-owned) |
+| VM File Restore | operator-namespace-only; same handling | none (OLM-owned) |
+| CLI server / VMDP assets | operator-namespace-only | OLM-owned |
 
-The tenant CRDs — DPA, DPT, CloudStorage — are few and small; the cache
-watches them cluster-wide. The heavy types (Secrets, ConfigMaps,
-Deployments, DaemonSets) watch cluster-wide in 1.7 — new behavior, and a
-deliberate one. OwnNamespace installs keep the operator-namespace-scoped
-cache they have today (`DefaultNamespaces: {operatorNamespace: {}}`).
+### 6.3 Tenant object rules
 
-The operator's memory limit is 512Mi; Secrets dominate that budget by a wide
-margin. The intended end state is per-type `cache.Options.ByObject` scoping
-of Secrets (then the other heavy types) to the operator namespace plus the
-allowlist. The tenant CRDs stay cluster-wide because the denial path must
-see and stamp denied CRs regardless of heavy-type cache scope.
+Three tenant-side rules sit alongside the operand model:
 
-```mermaid
-sequenceDiagram
-    participant Operator
-    participant CM as tenant allowlist ConfigMap
-    participant Manager
-    participant Cache
+- A tenant DPA's `spec.unsupportedOverrides` — keys that exist to run arbitrary images as velero or node-agent — are ignored outside the operator namespace. The DPA reconciles with release images and reports `UnsupportedOverridesIgnored` (`OperandNotAllowed`).
+- A DPT outside the operator namespace may only target PVCs in its own namespace.
+- A tenant CloudStorage custom resource may adopt, tag, or delete only buckets the operator created (`oadp_owned` written at creation); anything else is refused.
 
-    Note over Operator: Option A - startup scope
-    Operator->>CM: Read allowlist at startup
-    Operator->>Manager: NewManager with DefaultNamespaces
-    Manager->>Cache: Cache operator and allowed tenant namespaces
-    Operator->>CM: Allowlist changed
-    Operator->>Operator: RestartRequired / rollout
+What §6 covers is eligibility at a moment in time.
+The cost of all this watching — the cache — is §7.
 
-    Note over Operator: Option B - rebuild
-    Operator->>CM: Watch allowlist
-    Operator->>Manager: Stop current manager
-    Operator->>Manager: Rebuild with new DefaultNamespaces
-    Manager->>Cache: Resync scoped cache
-```
+## 7. Performance (Caching)
 
-Current controller-runtime has no runtime API for changing
-`cache.Options.DefaultNamespaces`; the multi-namespace cache is static. Both
-options therefore need an explicit cache rebuild path.
+The operator's memory limit is 512Mi.
+Every install gets close to that ceiling when the cache watches too much.
+Multi-tenant installs carry more of the two heaviest types: Secrets and ConfigMaps.
 
-Whether and how the heavy types are scoped is an open decision (§8), and it
-is an all-or-nothing one — all three controllers read through the one
-manager cache, so whatever scope is chosen must serve all three.
+### 7.1 Decided approach — static tenant-namespace split
 
-Mechanics, understood. The trust behind them is the rest of the story.
+Tenant namespaces are never cached.
+The cache covers the operator namespace and the tenant CRDs.
+Everything else in tenant namespaces is read directly.
 
-## 6. Security model (summary)
+| Type | Scope |
+|---|---|
+| `DataProtectionApplication` · `DataProtectionTest` · `CloudStorage` | cluster-wide (denial path, §5) |
+| Cluster-scoped objects | cluster-wide |
+| Operator-namespace objects | namespace-scoped — cache, watches, behavior unchanged |
+| Tenant-namespace objects | direct reads |
+| ServiceAccounts · StorageClass · Infrastructure | never cached |
 
-Everything above optimizes for correctness. The boundary it creates has a
-price, and the price is trust: an allowlisted namespace is an
-`openshift-adp`-equivalent trust boundary for everyone who can create CRs
-there — including built-in `edit` holders, because OLMv0 folds the OADP
-CRDs into the `edit` role (CVE-2026-133354). The full argument and the
-explicit-RBAC escape hatch live in
-[tenant-trust-model.md](tenant-trust-model.md). In one line each:
+### 7.2 What changes
 
-- Tenant CRDs never use the operator's STS/WIF cloud identity; tenants supply
-  their own `creationSecret` (only enforced for bucket operations).
-- Tenant `unsupportedOverrides` are ignored outside the operator namespace.
-- DPT outside the operator namespace may only target PVCs in its own namespace.
-- A tenant CloudStorage CR may adopt, tag, or delete only buckets the
-  operator created (`oadp_owned` tag written at creation).
-- NAC and VMFR are operator-namespace-only.
-- Allowlist removal revokes the tenant's workload ClusterRoleBindings.
+The operator splits its cache reads across two clients based on namespace.
+Operator-namespace objects and tenant CRDs go through the cached client.
+Everything in a tenant namespace goes direct to the API server.
+Writes always go direct, unchanged.
 
-## 7. Upgrade and migration
+Tenant namespaces no longer have a cache, so the Secret informer that fires when a creationSecret appears never sees it.
+Instead, when the secret is missing the reconciler reports not-ready and requeues after 30 seconds.
+`getProviderSecret` already does a direct `Get`, so no read-path code changes.
+The operator namespace keeps its cache and its watch unchanged, and the 30-second requeue applies there too so there's one code path to reason about.
 
-Not a flag day. A 1.6 customer upgrades to the 1.7 dual-mode CSV under the
-existing OwnNamespace OperatorGroup, then swaps the OperatorGroup to global.
-The failure modes of that transition are documented in
-[upgrade-failure-analysis.md](../upgrade-failure-analysis.md).
+The `Owns()` calls need no changes — velero and NodeAgent readiness already works on a 30-second poll, not on informer events.
 
-Migrating several existing installs into one operator — the actual reason
-this feature exists — is [multi-install-migration.md](multi-install-migration.md).
-It is a runbook, not a property of this design, and it is untested until a
-live migration is run.
+RBAC stays as it is; the operator already has `get`/`list`/`watch`/`update` in tenant namespaces.
 
-## 8. Open questions
+Tenant namespaces never enter the cache, so no informer covers them.
+Readiness everywhere is poll-based; the 30-second requeue is the poll.
+Direct reads in tenant namespaces are the missing half of this design.
+What was measured here is the informer cache; the split client is the remaining implementation.
 
-Four questions remain:
+### 7.3 What we measured
+On a cluster carrying 10,000 synthetic Secrets and 10,000 synthetic ConfigMaps (~141MB of JSON), under the §7 cache shape:
 
-- **Cache option decision.** Whether and how the heavy types are scoped to
-  the allowlist (Option A: startup-scoped + restart; Option B: manager rebuild
-  on allowlist change) is open and requires a memory/watch-count measurement.
-- **Admission-time rejection.** Designed but deferred; the reconciler gate is
-  the only 1.7 enforcement. A validating webhook reusing the same gate is the
-  intended next enforcement point.
-- **DPT denial has no `Conditions`.** Denied DPTs are stamped in
-  `Status.Phase=Denied` + `Status.ErrorMessage` (reason `NamespaceNotAllowed`);
-  revisit in a future API revision.
-- **Secrets cache scoping target.** The intended end state is per-type
-  `ByObject` scoping to operator namespace ∪ allowlist, well under the 512Mi
-  limit; not in 1.7 scope, blocked on the cache decision above and a
-  large-cluster measurement.
+| State | heap_alloc | `top pod` | cgroup |
+|---|---|---|---|
+| baseline (no load) | 16–23MB | 36Mi | ~41MB |
+| 10k/10k, empty allowlist | 16–25MB | 39Mi | ~42MB |
+| 10k/10k, 10 tenants allowlisted | 20–27MB | 39Mi | ~44MB |
 
-## 9. Accepted positions
+Allowlist population costs ~+2MB heap.
+Tenant namespaces never enter the informer cache — allowlisting ten of them changes nothing observable.
+These measurements are informer-cache footprint at steady state, GC-timed, synthetic load only.
+Directional, not a promise.
 
-What we've chosen to live with — one line each:
+| Cost | Win |
+|---|---|
+| One direct read per tenant object per reconcile (30s cadence) | cache stays flat under load: ~20–27MB heap at 10k/10k with 10 tenants allowlisted, vs ~195MB unscoped |
+| Tenant readiness converges within ~30s of the secret appearing | no restart when the allowlist changes; deterministic poll |
+| API-server load scales with pending-DPA count | tenant CRDs stay cached for the denial path (§5) |
 
-- Allowlist removal revokes the workload CRBs; workloads and ServiceAccounts
-  remain until the DPA is deleted. (See §4.1.)
-- NAC and VMFR are operator-namespace-only; tenants get `OperandNotAllowed`
-  on the operand and reconcile everything else normally. (See §5.1.)
-- Last-DPA CRB leftover is accepted for now; a future finalizer or cleanup
-  pass is required for the last-tenant case.
-- FCFS reclaim is not event-driven; a losing DPA may claim the singleton only
-  on its next reconcile.
-- Denied CRs can exist unreconciled; the API accepts them, the operator
-  refuses to reconcile them.
-- Multi-install migration is validated nowhere; it is untested until a live
-  migration is run.
+## 8. Security model
+
+An allowlisted namespace is treated as `openshift-adp`-equivalent.
+Anyone in it who can create OADP custom resources (DPA, DPT, CloudStorage) can produce a working velero pod bound to the near-cluster-admin `oadp-velero` ClusterRole.
+This includes `edit` holders, because OLMv0 folds the OADP CRDs into the built-in `edit` role (CVE-2026-133354).
+See [tenant-trust-model.md](tenant-trust-model.md) for the full argument and the explicit-RBAC escape hatch.
+
+Allowlist semantics:
+
+- Positive-only list. An absent namespace is not allowed.
+- Missing or empty allowlist ConfigMap means no tenants are reconciled.
+- Adding a namespace not on the list makes the operator act on its custom resources. Removing one revokes the tenant's workload CRB; its velero pod keeps running but loses cluster access.
+
+| Threat | Enforcement |
+|---|---|
+| Tenant points the operator at an admin-owned bucket and deletes it | Tenant must supply its own `creationSecret`; the operator does not use its own STS/WIF identity for tenant custom resources. `oadp_owned` tag required for adopt, tag, or delete |
+| Tenant runs arbitrary image as velero | `spec.unsupportedOverrides` ignored outside the operator namespace; the DPA reconciles with release images and reports `UnsupportedOverridesIgnored` |
+| Tenant snapshot-deletes admin-namespace PVCs | DPT targets only its own namespace's PVCs |
+| Non-admin backup exfiltration via NAC/VMFR by a tenant | NAC and VMFR run only in the operator namespace; tenants get `OperandNotAllowed` for the operand |
+| Stale workload CRB grants access after offboarding | Allowlist removal deletes the tenant's workload CRBs |
+
+If the namespace is not allowlisted, the reconcile evaluates the gate, marks the custom resource `NamespaceNotAllowed` in its status, and returns without doing anything else.
+Admission webhook-based rejection could be explored in the future; it is deferred for 1.7 (see §10).
+
+## 9. Upgrade and migration
+
+Migrating to AllNamespaces is two steps:
+
+1. Upgrade the operator to the 1.7 dual-mode CSV under the existing OperatorGroup.
+2. Swap the OperatorGroup to global.
+
+The operator pod restarts at step 2.
+Velero pods are unaffected.
+Failure modes of the transition are in [upgrade-failure-analysis.md](../upgrade-failure-analysis.md).
+
+Multi-install consolidation is a separate concern from this design.
+[multi-install-migration.md](multi-install-migration.md) carries the draft procedure.
+It is untested.
+It needs expansion before it is usable.
+
+## 10. Open questions
+
+1. **Cache scope is decided and measured; implementation is not complete.** Direction fixed: tenant namespaces never cached; operator namespace cached; tenant CRDs cluster-wide; missing-secret readiness via 30s requeue. Measured at 10k/10k synthetic load with 10 tenants allowlisted: ~20–27MB heap (vs ~195MB unscoped), `top pod` 39Mi. Remaining gates before GA: (i) split client implementation + allowlisted tenant DPA converges without restart; (ii) deny path intact under split client; (iii) reconcile latency measured at 30s cadence.
+
+2. **Admission-time rejection.** Deferred. The reconciler gate is the only 1.7 enforcement. A validating webhook using the same gate is the intended next step.
+
+3. **DPT denial has no Conditions because the DPT status doesn't have a Conditions field.** The DPT CRD defines `Phase` and `ErrorMessage` but no conditions array; denial is stamped into `Status.Phase=Denied` and `Status.ErrorMessage`, and adding `Conditions` would be an API revision. Revisit when the DPT API next revises.
+
+## 11. Accepted positions
+
+1. **Allowlist removal revokes workload CRBs only.** Existing velero workloads and ServiceAccounts remain until the DPA is deleted. (See §4.4, §5.1.)
+2. **NAC and VMFR stay operator-namespace-only.** A tenant DPA that enables either is not rejected; the operand is skipped (`OperandNotAllowed`) and the rest of the DPA reconciles normally. (See §4.5, §6.1.)
+3. **Singleton (Kubevirt-datamover) reclaim is not event-driven.** A losing DPA claims the singleton on its next reconcile, not on the winner's deletion.
+4. **Multi-install migration is untested.** It is unverified until a live migration is run.
 
 ## References
 
-Shepherd pointers through the corpus — if you read one, read the trust
-model:
-
-- [background.md](background.md) — why dual-mode, and the OLM/OLMv1 constraints
-- [tenant-trust-model.md](tenant-trust-model.md) — CVE-2026-133354 and the
-  tenant trust boundary
-- [multi-install-migration.md](multi-install-migration.md) — migration runbook
-- [upgrade-failure-analysis.md](../upgrade-failure-analysis.md) — tested upgrade paths
-- [install-mode-wiring.md](../install-mode-wiring.md) — OLM wiring detail
-- [glossary.md](glossary.md) — terms
+- [background.md](background.md) — why dual-mode; the OLM and OLMv1 constraints behind it
+- [tenant-trust-model.md](tenant-trust-model.md) — the tenant trust boundary; CVE-2026-133354 role aggregation
+- [multi-install-migration.md](multi-install-migration.md) — draft procedure for consolidating several 1.7 dual-mode installs into one operator
+- [upgrade-failure-analysis.md](../upgrade-failure-analysis.md) — why an AllNamespaces-only 1.7 CSV fails the 1.6→1.7 upgrade (`UnsupportedOperatorGroup`)
+- [install-mode-wiring.md](../install-mode-wiring.md) — OLM wiring: who creates what, where

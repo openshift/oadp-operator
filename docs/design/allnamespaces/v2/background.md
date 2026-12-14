@@ -95,7 +95,7 @@ sequenceDiagram
 - OLMv1 is cluster-scoped; the allowlist and the cache-scope problem remain.
 
 Opportunities this design deliberately declines to take: a fourth controller
-to watch the ConfigMap, admission-time rejection of denied CRs (deferred, not
+to watch the ConfigMap, admission-time rejection of denied custom resources (deferred, not
 rejected), and cache scoping in 1.7 (open decision).
 
 ## Version evolution

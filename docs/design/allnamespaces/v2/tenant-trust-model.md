@@ -3,13 +3,13 @@
 The allowlist is a trust decision, not a convenience setting. This document
 states the trust model, why it is true in 1.7, and what it costs. For the
 short decision-shaped version see
-[allnamespaces-design.md](allnamespaces-design.md#6-security-model-summary).
+[allnamespaces-design.md](allnamespaces-design.md#8-security-model).
 
 ## Trust level
 
 A namespace in which a DPA can be created must be treated as
 `openshift-adp`-equivalent: a path to cluster-admin for everyone who can
-create CRs there. Two reasons:
+create OADP custom resources there. Two reasons:
 
 1. Creating a DPA makes the operator reconcile a tenant `velero`
    ServiceAccount bound to the near-cluster-admin, cluster-wide `oadp-velero`
@@ -89,7 +89,7 @@ flowchart TD
 
 ## What stays true regardless
 
-- The allowlist gate runs before any tenant-CR reconcile; operand rejection,
+- The allowlist gate runs before any tenant-custom-resource reconcile; operand rejection,
   DPT own-namespace PVC scoping, and CRB revocation bound what a *trusted*
   tenant can break.
 - None of this makes a tenant namespace safe for untrusted users. It stops
