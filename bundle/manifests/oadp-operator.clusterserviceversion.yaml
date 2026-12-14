@@ -823,7 +823,6 @@ spec:
           - nonadminbackupstoragelocations
           - nonadmindownloadrequests
           - nonadminrestores
-          - nonadminschedules
           verbs:
           - create
           - delete
@@ -839,7 +838,6 @@ spec:
           - nonadminbackupstoragelocations/finalizers
           - nonadmindownloadrequests/finalizers
           - nonadminrestores/finalizers
-          - nonadminschedules/finalizers
           verbs:
           - update
         - apiGroups:
@@ -850,7 +848,6 @@ spec:
           - nonadminbackupstoragelocations/status
           - nonadmindownloadrequests/status
           - nonadminrestores/status
-          - nonadminschedules/status
           verbs:
           - get
           - patch
@@ -863,7 +860,6 @@ spec:
           - deletebackuprequests
           - downloadrequests
           - restores
-          - schedules
           verbs:
           - create
           - delete
@@ -876,7 +872,6 @@ spec:
           - velero.io
           resources:
           - backupstoragelocations/status
-          - schedules/status
           verbs:
           - get
           - patch
