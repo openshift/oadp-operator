@@ -54,6 +54,9 @@ type DataProtectionTestReconciler struct {
 	NamespacedName    types.NamespacedName
 	dpt               *oadpv1alpha1.DataProtectionTest
 	ClusterWideClient client.Client
+	// OperatorNamespace is the namespace the operator is installed in. Only
+	// DataProtectionTests in this namespace are reconciled.
+	OperatorNamespace string
 }
 
 // +kubebuilder:rbac:groups=snapshot.storage.k8s.io,resources=volumesnapshots,verbs=get;list;create;watch;delete;update
@@ -68,6 +71,12 @@ func (r *DataProtectionTestReconciler) Reconcile(ctx context.Context, req ctrl.R
 	logger := r.Log.WithValues("dpt", req.NamespacedName)
 	r.NamespacedName = req.NamespacedName
 	r.Context = ctx
+
+	if !isOperatorNamespace(req.Namespace, r.OperatorNamespace) {
+		logger.V(1).Info("Ignoring DataProtectionTest outside the operator namespace",
+			"operatorNamespace", r.OperatorNamespace)
+		return ctrl.Result{}, nil
+	}
 
 	r.dpt = &oadpv1alpha1.DataProtectionTest{}
 
@@ -540,6 +549,24 @@ func (r *DataProtectionTestReconciler) runSnapshotTests(ctx context.Context, dpt
 			cfg.VolumeSnapshotSource.PersistentVolumeClaimNamespace == "" ||
 			cfg.SnapshotClassName == "" {
 			r.Log.Info("Skipping snapshot test due to missing required fields", "config", cfg)
+			continue
+		}
+
+		if !snapshotTestNamespaceAllowed(dpt.Namespace, cfg.VolumeSnapshotSource.PersistentVolumeClaimNamespace, r.OperatorNamespace) {
+			err := fmt.Errorf("PVC %s/%s is not in namespace %s; a DataProtectionTest outside the operator namespace can only test PVCs in its own namespace",
+				cfg.VolumeSnapshotSource.PersistentVolumeClaimNamespace, cfg.VolumeSnapshotSource.PersistentVolumeClaimName, dpt.Namespace)
+			r.Log.Info("Refusing snapshot test for PVC in another namespace", "error", err.Error())
+			mu.Lock()
+			results = append(results, oadpv1alpha1.SnapshotTestStatus{
+				PersistentVolumeClaimName:      cfg.VolumeSnapshotSource.PersistentVolumeClaimName,
+				PersistentVolumeClaimNamespace: cfg.VolumeSnapshotSource.PersistentVolumeClaimNamespace,
+				Status:                         "Failed",
+				ErrorMessage:                   err.Error(),
+			})
+			mu.Unlock()
+			errMu.Lock()
+			combinedErr = multierror.Append(combinedErr, err)
+			errMu.Unlock()
 			continue
 		}
 
