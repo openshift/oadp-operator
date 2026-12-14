@@ -56,6 +56,9 @@ type CloudStorageReconciler struct {
 	// BucketClientFactory is an optional factory function for creating bucket clients
 	// Used for dependency injection in tests. If nil, uses default bucketpkg.NewClient
 	BucketClientFactory func(bucket oadpv1alpha1.CloudStorage, c client.Client) (bucketpkg.Client, error)
+	// OperatorNamespace is the namespace the operator is installed in. Only
+	// CloudStorage objects in this namespace are reconciled.
+	OperatorNamespace string
 }
 
 //+kubebuilder:rbac:groups=oadp.openshift.io,resources=cloudstorages,verbs=get;list;watch;create;update;patch;delete
@@ -69,6 +72,12 @@ func (b CloudStorageReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	logger := b.Log.WithValues("bucket", req.NamespacedName)
 	result := ctrl.Result{}
 	// Set reconciler context + name
+
+	if !isOperatorNamespace(req.Namespace, b.OperatorNamespace) {
+		logger.V(1).Info("Ignoring CloudStorage outside the operator namespace",
+			"operatorNamespace", b.OperatorNamespace)
+		return result, nil
+	}
 
 	bucket := oadpv1alpha1.CloudStorage{}
 
