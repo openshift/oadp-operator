@@ -25,7 +25,7 @@ The design is laid out in five parts:
 1. Enable `AllNamespaces` install mode alongside the existing `OwnNamespace` install mode — without regressing OwnNamespace behavior.
 2. Manage per-tenant RBAC for tenant namespaces; OLM creates RBAC only for the install namespace.
 3. Gate tenant-namespace reconciliation behind an admin-controlled allowlist (default-deny).
-4. Scope operands to operator-namespace-only or singletons where sharing is not safe.
+4. Scope operands to the operator namespace (tenants get `OperandNotAllowed` for them).
 5. Address the manager's memory footprint on multi-tenant clusters.
 6. A tenant trust model [tenant-trust-model.md](tenant-trust-model.md).
 
@@ -185,7 +185,7 @@ All three controllers call the same gate rather than carrying their own copies o
 The gate owns the mechanics: parsing the ConfigMap, adding the operator namespace implicitly, creating or recreating the default empty ConfigMap, emitting the gate metric, and stamping the denial onto the right surface for each CRD.
 
 Controllers depend on the gate's interface, not on the ConfigMap itself, so the policy source could change later without touching them.
-The gate doesn't do operand RBAC, singleton semantics, or admission authoring — it's just the point where the allowlist decision is enforced at runtime.
+The gate doesn't do operand RBAC or admission authoring — it's just the point where the allowlist decision is enforced at runtime.
 
 The gate says yes.
 §6 covers what runs then.
@@ -193,39 +193,15 @@ The gate says yes.
 ## 6. Operands
 
 The gate says yes — but a tenant enabling an operand doesn't automatically get it.
-Every operand has a behavior model, and most of them don't cross the boundary at all.
+Operands are operator-namespace-only.
 
-### 6.1 Singleton vs operator-namespace-only
+### 6.1 All optional operands are operator-namespace-only
 
 NAC watches `NonAdminBackup`s cluster-wide and routes them to the velero in its own namespace.
 Hand it to a tenant and that tenant can read every non-admin backup on the cluster, including the enforcement specs.
-So NAC and VMFR are operator-namespace-only.
-A tenant DPA that enables them isn't rejected — the operand is skipped (`OperandNotAllowed`) and the rest of the DPA reconciles normally.
-Tenants never get NAC/VMFR identities or bindings.
-
-Kubevirt-datamover is the considered exception.
-It creates objects only for its own DPA, so sharing one instance across tenants via first-come-first-served is safe.
-The first allowlisted DPA to enable it wins; losers get `SingletonAlreadyOwned` on the operand and reconcile everything else normally.
-Ownership is re-evaluated on every reconcile, so a loser can claim once the owner is gone.
-
-```mermaid
-sequenceDiagram
-    participant DPA_A
-    participant DPA_B
-    participant Operator
-
-    DPA_A->>Operator: Enable kubevirt-datamover
-    Operator->>Operator: No existing datamover deployment
-    Operator->>DPA_A: Reconcile succeeds
-
-    DPA_B->>Operator: Enable kubevirt-datamover
-    Operator->>Operator: Datamover already owned by DPA_A namespace
-    Operator->>DPA_B: Operand disabled, KubevirtDatamoverReady=False, SingletonAlreadyOwned
-    Note over DPA_B: DPA reconciles normally, the datamover operand is not reconciled
-
-    DPA_A->>Operator: Delete DPA
-    Note over DPA_B: On next reconcile, may claim kubevirt-datamover
-```
+NAC and VMFR are operator-namespace-only.
+Kubevirt-datamover is the same: tenants get `OperandNotAllowed`, the rest of the DPA reconciles normally.
+The operands never get tenant identities or bindings; they run exactly as they do in OwnNamespace mode.
 
 ### 6.2 Operand behavior matrix
 
@@ -233,9 +209,9 @@ sequenceDiagram
 |---|---|---|
 | Velero | deploys per DPA | `velero` ServiceAccount + `oadp-velero-<ns>` CRB |
 | NodeAgent | deploys per DPA | same ServiceAccount |
-| Kubevirt-datamover | singleton FCFS; losers get `SingletonAlreadyOwned` and reconcile the rest normally | `velero` SA |
+| Kubevirt-datamover | operator-namespace-only; operand skipped in tenants | none (OLM-owned) |
 | Non-Admin Controller | operator-namespace-only; operand skipped in tenants | none (OLM-owned) |
-| VM File Restore | operator-namespace-only; same handling | none (OLM-owned) |
+| VM File Restore | operator-namespace-only; operand skipped in tenants | none (OLM-owned) |
 | CLI server / VMDP assets | operator-namespace-only | OLM-owned |
 
 ### 6.3 Tenant object rules
@@ -371,8 +347,7 @@ It needs expansion before it is usable.
 
 1. **Allowlist removal revokes workload CRBs only.** Existing velero workloads and ServiceAccounts remain until the DPA is deleted. (See §4.4, §5.1.)
 2. **NAC and VMFR stay operator-namespace-only.** A tenant DPA that enables either is not rejected; the operand is skipped (`OperandNotAllowed`) and the rest of the DPA reconciles normally. (See §4.5, §6.1.)
-3. **Singleton (Kubevirt-datamover) reclaim is not event-driven.** A losing DPA claims the singleton on its next reconcile, not on the winner's deletion.
-4. **Multi-install migration is untested.** It is unverified until a live migration is run.
+3. **Multi-install migration is untested.** It is unverified until a live migration is run.
 
 ## References
 
