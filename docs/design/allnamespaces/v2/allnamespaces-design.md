@@ -310,6 +310,15 @@ Directional, not a promise.
 | Tenant readiness converges within ~30s of the secret appearing | no restart when the allowlist changes; deterministic poll |
 | API-server load scales with pending-DPA count | tenant CRDs stay cached for the denial path (§5) |
 
+### 7.4 Alternatives considered
+
+| Approach | Result |
+|---|---|
+| Client-side `DisableFor` on Secrets | Rejected. Client reads bypass the cache, but controllers watch Secrets — the informer exists anyway and still holds every Secret in the cluster. Measured at 10k/10k load: heap allocation unchanged. The read path changed; the memory didn't |
+| Startup-scoped `ByObject` (operator namespace ∪ allowlist at pod start) | Rejected on operational grounds. Real memory win at the same load (top pod ~44Mi), but the scope is fixed for the pod's lifetime. Allowlist changes require a pod restart; OLM reverts `restartedAt` annotations on its CSV-owned Deployment, leaving pod deletion as the only reliable mechanism — heavy for an admin editing a ConfigMap |
+
+The tenant-namespace split gets the memory back without either restarting the operator or trusting a watch nobody else relies on.
+
 ## 8. Security model
 
 An allowlisted namespace is treated as `openshift-adp`-equivalent.
@@ -352,7 +361,7 @@ It needs expansion before it is usable.
 
 ## 10. Open questions
 
-1. **Cache scope is decided and measured; implementation is not complete.** Direction fixed: tenant namespaces never cached; operator namespace cached; tenant CRDs cluster-wide; missing-secret readiness via 30s requeue. Measured at 10k/10k synthetic load with 10 tenants allowlisted: ~20–27MB heap (vs ~195MB unscoped), `top pod` 39Mi. Remaining gates before GA: (i) split client implementation + allowlisted tenant DPA converges without restart; (ii) deny path intact under split client; (iii) reconcile latency measured at 30s cadence.
+1. **Cache scope is decided, implemented, and live-verified; remaining work is validation.** Direction fixed: tenant namespaces never cached; operator namespace cached; tenant CRDs cluster-wide; missing-secret readiness via 30s requeue; split client implemented and exercised end-to-end on a synthetic tenant (velero 1/1, NodeAgent 3/3, `Reconciled=True`, flat memory at 10k/10k). Remaining gates: (i) deny path under split client; (ii) reconcile latency measured at 30s cadence; (iii) populated-allowlist regression run.
 
 2. **Admission-time rejection.** Deferred. The reconciler gate is the only 1.7 enforcement. A validating webhook using the same gate is the intended next step.
 
