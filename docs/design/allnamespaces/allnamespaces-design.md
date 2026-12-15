@@ -263,8 +263,7 @@ RBAC stays as it is; the operator already has `get`/`list`/`watch`/`update` in t
 
 Tenant namespaces never enter the cache, so no informer covers them.
 Readiness everywhere is poll-based; the 30-second requeue is the poll.
-Direct reads in tenant namespaces are the missing half of this design.
-What was measured here is the informer cache; the split client is the remaining implementation.
+The split client is implemented and exercised end-to-end on a synthetic tenant; §10.1 lists the validation that remains.
 
 ### 7.3 What we measured
 On a cluster carrying 10,000 synthetic Secrets and 10,000 synthetic ConfigMaps (~141MB of JSON), under the §7 cache shape:
@@ -300,6 +299,7 @@ The tenant-namespace split gets the memory back without either restarting the op
 An allowlisted namespace is treated as `openshift-adp`-equivalent.
 Anyone in it who can create OADP custom resources (DPA, DPT, CloudStorage) can produce a working velero pod bound to the near-cluster-admin `oadp-velero` ClusterRole.
 This includes `edit` holders, because OLMv0 folds the OADP CRDs into the built-in `edit` role (CVE-2026-133354).
+The exposure is wider than OADP CR creators: any pod in the namespace can run as the tenant `velero` ServiceAccount, so anyone who can create pods there can use this access.
 See [tenant-trust-model.md](tenant-trust-model.md) for the full argument and the explicit-RBAC escape hatch.
 
 Allowlist semantics:

@@ -16,6 +16,8 @@ create OADP custom resources there. Two reasons:
    ClusterRole — including `securitycontextconstraints use privileged`.
 2. Any pod in the namespace can then run as that ServiceAccount.
 
+The exposure is anyone who can create pods in an allowlisted namespace, not only the creators of OADP custom resources.
+
 The allowlist decides which namespaces hold this trust and nothing more; it is
 not a mechanism for admitting untrusted users. An allowlisted tenant DPA
 equals a cluster-admin-equivalent workload.
