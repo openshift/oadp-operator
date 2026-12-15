@@ -32,7 +32,7 @@ install modes, so OLM fails the upgrade with `UnsupportedOperatorGroup` and
 leaves the Subscription, InstallPlan, and CSV in a failed transition. Dual-mode
 avoids this: upgrade to the 1.7 dual-mode CSV under the existing OperatorGroup,
 then swap the OperatorGroup to global. The failed-transition paths are
-documented in [upgrade-failure-analysis.md](../upgrade-failure-analysis.md).
+documented in [upgrade-failure-analysis.md](upgrade-failure-analysis.md).
 
 ```mermaid
 sequenceDiagram

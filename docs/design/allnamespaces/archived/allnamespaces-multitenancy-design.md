@@ -2,7 +2,7 @@
 
 **Status:** Proposed for OADP 1.7
 
-**Supersedes:** [archived/allnamespaces-install-mode_design.md](archived/allnamespaces-install-mode_design.md)
+**Supersedes:** [archived/allnamespaces-install-mode_design.md](allnamespaces-install-mode_design.md)
 
 > **Reading path:** §1–§5 is background — motivation, OLM constraints, and the
 > object model. The design itself starts at [§6 Design](#6-design).
@@ -1096,7 +1096,7 @@ sequenceDiagram
 - [Install-Mode Wiring](../install-mode-wiring.md)
 - [OLMv1 Transition Timeline](olmv1-transition-timeline.md)
 - [Upgrade Failure Analysis](../upgrade-failure-analysis.md)
-- [Archived AllNamespaces install mode design](archived/allnamespaces-install-mode_design.md)
+- [Archived AllNamespaces install mode design](allnamespaces-install-mode_design.md)
 - [OLM OperatorGroup design](https://github.com/operator-framework/operator-lifecycle-manager/blob/master/doc/design/operatorgroups.md)
 - [OLMv1 design decisions](https://operator-framework.github.io/operator-controller/project/olmv1_design_decisions/)
 - [operator-controller registry+v1 renderers (release-5.2)](https://github.com/openshift/operator-framework-operator-controller/blob/release-5.2/internal/operator-controller/rukpak/render/registryv1/generators/generators.go)

@@ -1,6 +1,6 @@
 # Enabling `AllNamespaces` and multi-tenancy for OADP Operator
 
-**Status:** Draft for OADP 1.7 (v2, supersedes [allnamespaces-multitenancy-design.md](../archived/allnamespaces-multitenancy-design.md) when promoted)
+**Status:** Draft for OADP 1.7 (supersedes the archived v1 design when promoted)
 
 ## 1. Summary
 
@@ -78,11 +78,11 @@ Because OLM creates nothing for tenants, the operator builds each tenant's workl
 
 Images, CRDs, operand versions, webhooks, and install-namespace RBAC are identical in both modes.
 Only the scope of visibility and the scope of action differ.
-Upgrading an existing 1.6 install to `AllNamespaces` is an upgrade of the CSV followed by swapping the OperatorGroup to global (see [upgrade-failure-analysis.md](../upgrade-failure-analysis.md)).
+Upgrading an existing 1.6 install to `AllNamespaces` is an upgrade of the CSV followed by swapping the OperatorGroup to global (see [upgrade-failure-analysis.md](upgrade-failure-analysis.md)).
 
 ### 3.5 Wiring
 
-Annotation origin, OLM rendering, upgrade behavior, full env-var mechanics → [install-mode-wiring.md](../install-mode-wiring.md).
+Annotation origin, OLM rendering, upgrade behavior, full env-var mechanics → [install-mode-wiring.md](install-mode-wiring.md).
 
 ## 4. Identity and RBAC Model
 
@@ -328,7 +328,7 @@ Migrating to AllNamespaces is two steps:
 
 The operator pod restarts at step 2.
 Velero pods are unaffected.
-Failure modes of the transition are in [upgrade-failure-analysis.md](../upgrade-failure-analysis.md).
+Failure modes of the transition are in [upgrade-failure-analysis.md](upgrade-failure-analysis.md).
 
 Multi-install consolidation is a separate concern from this design.
 [multi-install-migration.md](multi-install-migration.md) carries the draft procedure.
@@ -354,5 +354,5 @@ It needs expansion before it is usable.
 - [background.md](background.md) — why dual-mode; the OLM and OLMv1 constraints behind it
 - [tenant-trust-model.md](tenant-trust-model.md) — the tenant trust boundary; CVE-2026-133354 role aggregation
 - [multi-install-migration.md](multi-install-migration.md) — draft procedure for consolidating several 1.7 dual-mode installs into one operator
-- [upgrade-failure-analysis.md](../upgrade-failure-analysis.md) — why an AllNamespaces-only 1.7 CSV fails the 1.6→1.7 upgrade (`UnsupportedOperatorGroup`)
-- [install-mode-wiring.md](../install-mode-wiring.md) — OLM wiring: who creates what, where
+- [upgrade-failure-analysis.md](upgrade-failure-analysis.md) — why an AllNamespaces-only 1.7 CSV fails the 1.6→1.7 upgrade (`UnsupportedOperatorGroup`)
+- [install-mode-wiring.md](install-mode-wiring.md) — OLM wiring: who creates what, where
