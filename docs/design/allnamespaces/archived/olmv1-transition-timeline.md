@@ -83,7 +83,7 @@ Current OADP baseline: 1.6, OLMv0, OwnNamespace only.
 - OLMv1 sets `olm.targetNamespaces` on the Deployment; AllNamespaces resolves
   to `""`, not unset.
 - The 1.7 migration study owns the customer-facing upgrade and install-mode switch details.
-- See [Install-Mode Wiring](install-mode-wiring.md) for the OwnNamespace, AllNamespaces, and OLMv1 component diagrams.
+- See [Install-Mode Wiring](../install-mode-wiring.md) for the OwnNamespace, AllNamespaces, and OLMv1 component diagrams.
 
 ## References
 

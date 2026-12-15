@@ -1,6 +1,6 @@
 # Enabling `AllNamespaces` and multi-tenancy for OADP Operator
 
-**Status:** Draft for OADP 1.7 (v2, supersedes [allnamespaces-multitenancy-design.md](../allnamespaces-multitenancy-design.md) when promoted)
+**Status:** Draft for OADP 1.7 (v2, supersedes [allnamespaces-multitenancy-design.md](../archived/allnamespaces-multitenancy-design.md) when promoted)
 
 ## 1. Summary
 

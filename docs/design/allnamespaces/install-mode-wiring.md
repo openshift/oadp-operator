@@ -4,7 +4,7 @@ _Status: Draft — 2026-12-04_
 
 This document shows how OLM, the OperatorGroup, the CSV, ServiceAccounts, RBAC, the operator manager cache, DataProtectionApplications (DPAs), and Velero fit together in each install mode.
 It is a public-safe reference; customer migration mechanics and release timelines are out of scope.
-See [AllNamespaces install mode and multi-tenant DPA support](allnamespaces-multitenancy-design.md) for the design decisions this wiring supports.
+See [AllNamespaces install mode and multi-tenant DPA support](archived/allnamespaces-multitenancy-design.md) for the design decisions this wiring supports.
 
 ## Legend
 
@@ -259,7 +259,7 @@ Notes:
 
 ## References
 
-- [AllNamespaces install mode and multi-tenant DPA support](allnamespaces-multitenancy-design.md)
+- [AllNamespaces install mode and multi-tenant DPA support](archived/allnamespaces-multitenancy-design.md)
 - [OLM OperatorGroup design](https://github.com/operator-framework/operator-lifecycle-manager/blob/master/doc/design/operatorgroups.md)
 - [OLM OperatorGroup documentation](https://olm.operatorframework.io/docs/concepts/crds/operatorgroup)
 - [OLMv1 design decisions](https://operator-framework.github.io/operator-controller/project/olmv1_design_decisions/)

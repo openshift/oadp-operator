@@ -2,7 +2,7 @@
 
 **Status:** Test report, 2026-11-30; updated 2026-12-04
 
-**Related:** [AllNamespaces install mode and multi-tenant DPA support](allnamespaces-multitenancy-design.md), [OLMv1 transition timeline](olmv1-transition-timeline.md)
+**Related:** [AllNamespaces install mode and multi-tenant DPA support](archived/allnamespaces-multitenancy-design.md), [OLMv1 transition timeline](archived/olmv1-transition-timeline.md)
 
 ## Summary
 

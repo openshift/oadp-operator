@@ -28,8 +28,8 @@ allowlist, and where the remaining gaps are.
 
 This is not the OLMv1 transition plan, the migration runbook, or the
 implementation status report. See [OLMv1 Transition Timeline](olmv1-transition-timeline.md),
-[Install-Mode Wiring](install-mode-wiring.md), and
-[Upgrade Failure Analysis](upgrade-failure-analysis.md) for those details.
+[Install-Mode Wiring](../install-mode-wiring.md), and
+[Upgrade Failure Analysis](../upgrade-failure-analysis.md) for those details.
 
 ## 2. Quick vocabulary
 
@@ -151,7 +151,7 @@ OADP's responsibility.
 - OLMv1 is cluster-scoped. The tenant allowlist and cache-scope problem remain.
 
 The detailed component and RBAC model is in
-[Install-Mode Wiring](install-mode-wiring.md).
+[Install-Mode Wiring](../install-mode-wiring.md).
 
 ### 4.4 Scope
 
@@ -946,7 +946,7 @@ flowchart TD
 5. The eventual OLMv1 move happens after the 1.7 switch.
 
 AllNamespaces-only is rejected for 1.7 because it prevents this seamless
-upgrade. The [Upgrade Failure Analysis](upgrade-failure-analysis.md) documents
+upgrade. The [Upgrade Failure Analysis](../upgrade-failure-analysis.md) documents
 the tested dual-mode path and the failed AllNamespaces-only path.
 
 ### Migrating multiple OADP installs
@@ -1093,9 +1093,9 @@ sequenceDiagram
 
 ## 11. References
 
-- [Install-Mode Wiring](install-mode-wiring.md)
+- [Install-Mode Wiring](../install-mode-wiring.md)
 - [OLMv1 Transition Timeline](olmv1-transition-timeline.md)
-- [Upgrade Failure Analysis](upgrade-failure-analysis.md)
+- [Upgrade Failure Analysis](../upgrade-failure-analysis.md)
 - [Archived AllNamespaces install mode design](archived/allnamespaces-install-mode_design.md)
 - [OLM OperatorGroup design](https://github.com/operator-framework/operator-lifecycle-manager/blob/master/doc/design/operatorgroups.md)
 - [OLMv1 design decisions](https://operator-framework.github.io/operator-controller/project/olmv1_design_decisions/)
