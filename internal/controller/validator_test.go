@@ -2886,6 +2886,122 @@ func TestDPAReconciler_ValidateDataProtectionCR(t *testing.T) {
 			objects: []client.Object{},
 			wantErr: false,
 		},
+		{
+			name: "given valid DPA CR with velero and nodeAgent hostAliases, no error case",
+			dpa: &oadpv1alpha1.DataProtectionApplication{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "test-DPA-CR",
+					Namespace: "test-ns",
+				},
+				Spec: oadpv1alpha1.DataProtectionApplicationSpec{
+					Configuration: &oadpv1alpha1.ApplicationConfig{
+						Velero: &oadpv1alpha1.VeleroConfig{
+							DefaultPlugins: []oadpv1alpha1.DefaultPlugin{
+								oadpv1alpha1.DefaultPluginAWS,
+							},
+							NoDefaultBackupLocation: true,
+							PodConfig: &oadpv1alpha1.PodConfig{
+								HostAliases: []corev1.HostAlias{
+									{IP: "10.0.0.10", Hostnames: []string{"s3.example.com"}},
+								},
+							},
+						},
+						NodeAgent: &oadpv1alpha1.NodeAgentConfig{
+							NodeAgentCommonFields: oadpv1alpha1.NodeAgentCommonFields{
+								Enable: ptr.To(true),
+								PodConfig: &oadpv1alpha1.PodConfig{
+									HostAliases: []corev1.HostAlias{
+										{IP: "10.0.0.10", Hostnames: []string{"s3.example.com"}},
+									},
+								},
+							},
+							UploaderType: "kopia",
+						},
+					},
+					BackupImages: ptr.To(false),
+				},
+			},
+			objects: []client.Object{},
+			wantErr: false,
+		},
+		{
+			name: "[invalid] DPA CR: velero podConfig hostAliases with invalid IP",
+			dpa: &oadpv1alpha1.DataProtectionApplication{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "test-DPA-CR",
+					Namespace: "test-ns",
+				},
+				Spec: oadpv1alpha1.DataProtectionApplicationSpec{
+					Configuration: &oadpv1alpha1.ApplicationConfig{
+						Velero: &oadpv1alpha1.VeleroConfig{
+							DefaultPlugins: []oadpv1alpha1.DefaultPlugin{
+								oadpv1alpha1.DefaultPluginAWS,
+							},
+							NoDefaultBackupLocation: true,
+							PodConfig: &oadpv1alpha1.PodConfig{
+								HostAliases: []corev1.HostAlias{
+									{IP: "10.0.0.300", Hostnames: []string{"s3.example.com"}},
+								},
+							},
+						},
+						NodeAgent: &oadpv1alpha1.NodeAgentConfig{
+							NodeAgentCommonFields: oadpv1alpha1.NodeAgentCommonFields{
+								Enable: ptr.To(true),
+								PodConfig: &oadpv1alpha1.PodConfig{
+									HostAliases: []corev1.HostAlias{
+										{IP: "10.0.0.10", Hostnames: []string{"s3.example.com"}},
+									},
+								},
+							},
+							UploaderType: "kopia",
+						},
+					},
+					BackupImages: ptr.To(false),
+				},
+			},
+			objects:    []client.Object{},
+			wantErr:    true,
+			messageErr: `spec.configuration.velero.podConfig.hostAliases[0].ip: Invalid value: "10.0.0.300": must be a valid IP address, (e.g. 10.9.8.7 or 2001:db8::ffff)`,
+		},
+		{
+			name: "[invalid] DPA CR: nodeAgent podConfig hostAliases with invalid hostname",
+			dpa: &oadpv1alpha1.DataProtectionApplication{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "test-DPA-CR",
+					Namespace: "test-ns",
+				},
+				Spec: oadpv1alpha1.DataProtectionApplicationSpec{
+					Configuration: &oadpv1alpha1.ApplicationConfig{
+						Velero: &oadpv1alpha1.VeleroConfig{
+							DefaultPlugins: []oadpv1alpha1.DefaultPlugin{
+								oadpv1alpha1.DefaultPluginAWS,
+							},
+							NoDefaultBackupLocation: true,
+							PodConfig: &oadpv1alpha1.PodConfig{
+								HostAliases: []corev1.HostAlias{
+									{IP: "10.0.0.10", Hostnames: []string{"s3.example.com"}},
+								},
+							},
+						},
+						NodeAgent: &oadpv1alpha1.NodeAgentConfig{
+							NodeAgentCommonFields: oadpv1alpha1.NodeAgentCommonFields{
+								Enable: ptr.To(true),
+								PodConfig: &oadpv1alpha1.PodConfig{
+									HostAliases: []corev1.HostAlias{
+										{IP: "10.0.0.10", Hostnames: []string{"-s3.example.com"}},
+									},
+								},
+							},
+							UploaderType: "kopia",
+						},
+					},
+					BackupImages: ptr.To(false),
+				},
+			},
+			objects:    []client.Object{},
+			wantErr:    true,
+			messageErr: `spec.configuration.nodeAgent.podConfig.hostAliases[0].hostnames[0]: Invalid value: "-s3.example.com": a lowercase RFC 1123 subdomain must consist of lower case alphanumeric characters, '-' or '.', and must start and end with an alphanumeric character (e.g. 'example.com', regex used for validation is '[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*')`,
+		},
 	}
 	for _, tt := range tests {
 		tt.objects = append(tt.objects, tt.dpa)
@@ -3522,6 +3638,114 @@ func TestValidateDataProtectionCR_KubevirtDatamoverWarning(t *testing.T) {
 				default:
 					// No event is expected, this is correct
 				}
+			}
+		})
+	}
+}
+
+func TestValidatePodConfigHostAliases(t *testing.T) {
+	const path = "spec.configuration.velero.podConfig.hostAliases"
+	tests := []struct {
+		name       string
+		podConfig  *oadpv1alpha1.PodConfig
+		messageErr string
+	}{
+		{
+			name:      "nil podConfig is valid",
+			podConfig: nil,
+		},
+		{
+			name:      "podConfig without hostAliases is valid",
+			podConfig: &oadpv1alpha1.PodConfig{},
+		},
+		{
+			name: "IPv4 and IPv6 hostAliases with multiple hostnames are valid",
+			podConfig: &oadpv1alpha1.PodConfig{
+				HostAliases: []corev1.HostAlias{
+					{IP: "10.0.0.10", Hostnames: []string{"s3.example.com", "s3-alt.example.com"}},
+					{IP: "fd00::10", Hostnames: []string{"s3-v6.example.com"}},
+				},
+			},
+		},
+		{
+			name: "duplicate IPs are valid, as in the pod spec",
+			podConfig: &oadpv1alpha1.PodConfig{
+				HostAliases: []corev1.HostAlias{
+					{IP: "10.0.0.10", Hostnames: []string{"s3.example.com"}},
+					{IP: "10.0.0.10", Hostnames: []string{"s3-alt.example.com"}},
+				},
+			},
+		},
+		{
+			name: "empty IP is invalid",
+			podConfig: &oadpv1alpha1.PodConfig{
+				HostAliases: []corev1.HostAlias{
+					{Hostnames: []string{"s3.example.com"}},
+				},
+			},
+			messageErr: `spec.configuration.velero.podConfig.hostAliases[0].ip: Invalid value: "": must be a valid IP address, (e.g. 10.9.8.7 or 2001:db8::ffff)`,
+		},
+		{
+			name: "hostname instead of IP is invalid",
+			podConfig: &oadpv1alpha1.PodConfig{
+				HostAliases: []corev1.HostAlias{
+					{IP: "s3.example.com", Hostnames: []string{"s3.example.com"}},
+				},
+			},
+			messageErr: `spec.configuration.velero.podConfig.hostAliases[0].ip: Invalid value: "s3.example.com": must be a valid IP address, (e.g. 10.9.8.7 or 2001:db8::ffff)`,
+		},
+		{
+			name: "IP with leading zeros is invalid",
+			podConfig: &oadpv1alpha1.PodConfig{
+				HostAliases: []corev1.HostAlias{
+					{IP: "010.000.000.010", Hostnames: []string{"s3.example.com"}},
+				},
+			},
+			messageErr: `spec.configuration.velero.podConfig.hostAliases[0].ip: Invalid value: "010.000.000.010": must not have leading 0s`,
+		},
+		{
+			name: "missing hostnames is invalid",
+			podConfig: &oadpv1alpha1.PodConfig{
+				HostAliases: []corev1.HostAlias{
+					{IP: "10.0.0.10"},
+				},
+			},
+			messageErr: `spec.configuration.velero.podConfig.hostAliases[0].hostnames: Required value: must contain at least one hostname`,
+		},
+		{
+			name: "invalid hostname is reported with its index",
+			podConfig: &oadpv1alpha1.PodConfig{
+				HostAliases: []corev1.HostAlias{
+					{IP: "10.0.0.10", Hostnames: []string{"s3.example.com"}},
+					{IP: "10.0.0.11", Hostnames: []string{"s3.example.com", "S3_Invalid.example.com"}},
+				},
+			},
+			messageErr: `spec.configuration.velero.podConfig.hostAliases[1].hostnames[1]: Invalid value: "S3_Invalid.example.com": a lowercase RFC 1123 subdomain must consist of lower case alphanumeric characters, '-' or '.', and must start and end with an alphanumeric character (e.g. 'example.com', regex used for validation is '[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*')`,
+		},
+		{
+			name: "all errors are reported together",
+			podConfig: &oadpv1alpha1.PodConfig{
+				HostAliases: []corev1.HostAlias{
+					{IP: "not-an-ip"},
+				},
+			},
+			messageErr: `[spec.configuration.velero.podConfig.hostAliases[0].ip: Invalid value: "not-an-ip": must be a valid IP address, (e.g. 10.9.8.7 or 2001:db8::ffff), spec.configuration.velero.podConfig.hostAliases[0].hostnames: Required value: must contain at least one hostname]`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validatePodConfigHostAliases(tt.podConfig, path)
+			if tt.messageErr == "" {
+				if err != nil {
+					t.Errorf("validatePodConfigHostAliases() unexpected error = %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("validatePodConfigHostAliases() expected error %q, got nil", tt.messageErr)
+			}
+			if err.Error() != tt.messageErr {
+				t.Errorf("validatePodConfigHostAliases() error = %q, expected %q", err.Error(), tt.messageErr)
 			}
 		})
 	}

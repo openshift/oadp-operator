@@ -273,6 +273,7 @@ func (r *DataProtectionApplicationReconciler) customizeVeleroDeployment(veleroDe
 	}
 	veleroDeployment.Spec.Replicas = &replicas
 	if dpa.Spec.Configuration.Velero.PodConfig != nil {
+		veleroDeployment.Spec.Template.Spec.HostAliases = dpa.Spec.Configuration.Velero.PodConfig.HostAliases
 		veleroDeployment.Spec.Template.Spec.Tolerations = dpa.Spec.Configuration.Velero.PodConfig.Tolerations
 		if len(dpa.Spec.Configuration.Velero.PodConfig.NodeSelector) != 0 {
 			veleroDeployment.Spec.Template.Spec.NodeSelector = dpa.Spec.Configuration.Velero.PodConfig.NodeSelector
