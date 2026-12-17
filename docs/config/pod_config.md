@@ -28,6 +28,7 @@ oc get crd dataprotectionapplications.oadp.openshift.io -o yaml
 | `resourceAllocations` | `corev1.ResourceRequirements` | CPU, memory, and ephemeral-storage resource requests and limits |
 | `labels` | `map[string]string` | Additional labels to add to pods |
 | `env` | `[]corev1.EnvVar` | Environment variables to add to the pod |
+| `hostAliases` | `[]corev1.HostAlias` | Hostname to IP entries to add to the pod's `/etc/hosts` file |
 
 ### Tolerations
 
@@ -149,3 +150,41 @@ To set environment variables on Velero or Node Agent pods:
             value: ".cluster.local,.svc,10.0.0.0/8"
 ```
 
+### Host Aliases
+
+Use `hostAliases` when a hostname must resolve to a specific IP address that the cluster DNS doesn't resolve, or resolves differently. A common case is a backup storage location reached through a gateway: the TLS certificate is issued for a hostname, but the pods must connect to the gateway IP. With `hostAliases`, the hostname resolves to the gateway IP inside the pod and BSL TLS verification keeps working, without changing the cluster DNS or setting `insecureSkipTLSVerify`.
+
+The entries are added to the `/etc/hosts` file of the pods. They are managed by the operator, so hostAliases patched directly on the Velero Deployment or the Node Agent DaemonSet are overwritten on the next reconcile. Set them in the DPA instead.
+
+```yaml
+  configuration:
+    velero:
+      podConfig:
+        hostAliases:
+          - ip: "10.0.0.10"
+            hostnames:
+              - "s3.tenant-gateway.example.com"
+    nodeAgent:
+      enable: true
+      uploaderType: kopia
+      podConfig:
+        hostAliases:
+          - ip: "10.0.0.10"
+            hostnames:
+              - "s3.tenant-gateway.example.com"
+```
+
+Which `podConfig` to set depends on which pods access the backup storage location:
+
+| Pods | Where hostAliases come from |
+|------|-----------------------------|
+| Velero server (backup metadata, BSL validation, plugins) | `configuration.velero.podConfig.hostAliases` |
+| Kopia repository maintenance jobs | Inherited from the Velero Deployment, so `configuration.velero.podConfig.hostAliases` <sup>*</sup> |
+| Node Agent | `configuration.nodeAgent.podConfig.hostAliases` |
+| Data mover pods (CSI snapshot data movement) and file system backup/restore pods | Inherited from the Node Agent DaemonSet, so `configuration.nodeAgent.podConfig.hostAliases` <sup>*</sup> |
+
+<sup>*</sup> Requires a Velero version that propagates hostAliases to these pods.
+
+If you use data mover or file system backup, set the same entries on both `velero` and `nodeAgent`. The settings aren't copied from one to the other.
+
+<b>Note:</b> The operator validates each entry: `ip` must be a valid IPv4 or IPv6 address, and `hostnames` must contain at least one valid lowercase RFC 1123 hostname. If an entry is invalid, the DPA reports a reconcile error and the Velero Deployment and Node Agent DaemonSet are not updated.

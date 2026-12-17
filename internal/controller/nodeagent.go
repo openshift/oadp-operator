@@ -579,6 +579,8 @@ func (r *DataProtectionApplicationReconciler) customizeNodeAgentDaemonset(ds *ap
 
 	// Update with any pod config values
 	if dpa.Spec.Configuration.NodeAgent.PodConfig != nil {
+		// node-agent passes hostAliases on to the data mover and file system backup pods it creates
+		ds.Spec.Template.Spec.HostAliases = dpa.Spec.Configuration.NodeAgent.PodConfig.HostAliases
 		ds.Spec.Template.Spec.Tolerations = dpa.Spec.Configuration.NodeAgent.PodConfig.Tolerations
 		if len(dpa.Spec.Configuration.NodeAgent.PodConfig.NodeSelector) != 0 {
 

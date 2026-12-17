@@ -13,6 +13,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	oadpv1alpha1 "github.com/openshift/oadp-operator/api/v1alpha1"
@@ -99,6 +101,15 @@ func (r *DataProtectionApplicationReconciler) ValidateDataProtectionCR(log logr.
 					return false, errors.New("when spec.configuration.nodeAgent.PodConfig is set, all labels from the spec.configuration.nodeAgent.PodConfig must be present in spec.configuration.nodeAgent.LoadAffinityConfig")
 				}
 			}
+		}
+	}
+
+	if err := validatePodConfigHostAliases(r.dpa.Spec.Configuration.Velero.PodConfig, "spec.configuration.velero.podConfig.hostAliases"); err != nil {
+		return false, err
+	}
+	if r.dpa.Spec.Configuration.NodeAgent != nil {
+		if err := validatePodConfigHostAliases(r.dpa.Spec.Configuration.NodeAgent.PodConfig, "spec.configuration.nodeAgent.podConfig.hostAliases"); err != nil {
+			return false, err
 		}
 	}
 
@@ -486,4 +497,30 @@ func (r *DataProtectionApplicationReconciler) ValidateVeleroPlugins() (bool, err
 	}
 
 	return true, nil
+}
+
+// validatePodConfigHostAliases validates the hostAliases of a podConfig with the same rules
+// Kubernetes applies to the pod spec, so that an invalid entry is reported on the DPA
+// instead of failing the Velero deployment or node-agent daemonset update.
+func validatePodConfigHostAliases(podConfig *oadpv1alpha1.PodConfig, path string) error {
+	if podConfig == nil {
+		return nil
+	}
+
+	fldPath := field.NewPath(path)
+	var allErrs field.ErrorList
+	for i, hostAlias := range podConfig.HostAliases {
+		idxPath := fldPath.Index(i)
+		allErrs = append(allErrs, validation.IsValidIP(idxPath.Child("ip"), hostAlias.IP)...)
+		if len(hostAlias.Hostnames) == 0 {
+			allErrs = append(allErrs, field.Required(idxPath.Child("hostnames"), "must contain at least one hostname"))
+		}
+		for j, hostname := range hostAlias.Hostnames {
+			for _, msg := range validation.IsDNS1123Subdomain(hostname) {
+				allErrs = append(allErrs, field.Invalid(idxPath.Child("hostnames").Index(j), hostname, msg))
+			}
+		}
+	}
+
+	return allErrs.ToAggregate()
 }
