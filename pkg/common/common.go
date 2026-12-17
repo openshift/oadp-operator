@@ -44,6 +44,7 @@ var DefaultRestoreResourcePriorities = types.Priorities{
 		"klusterletaddonconfig.agent.open-cluster-management.io",
 		"managedclusteraddon.addon.open-cluster-management.io",
 		"storageclasses",
+		"volumeattributesclasses.storage.k8s.io",
 		"volumesnapshotclass.snapshot.storage.k8s.io",
 		"volumesnapshotcontents.snapshot.storage.k8s.io",
 		"volumesnapshots.snapshot.storage.k8s.io",
