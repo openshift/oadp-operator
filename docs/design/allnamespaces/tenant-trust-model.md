@@ -89,6 +89,18 @@ flowchart TD
     ADOPT --> READY
 ```
 
+## Credentials in tenant secrets
+
+CloudStorage and DPT reconcile inside the operator pod.
+A `web_identity_token_file` or other federated-token path in a tenant
+`creationSecret` would resolve to the operator ServiceAccount token, not the
+tenant's.
+In tenant namespaces the operator must refuse such credentials outright —
+refusing, not skipping, the standardized STS flow.
+Static keys in a tenant `creationSecret` are the supported path; STS for
+backup storage is unaffected because velero runs in the tenant namespace with
+a projected token for `system:serviceaccount:<ns>:velero`.
+
 ## What stays true regardless
 
 - The allowlist gate runs before any tenant-custom-resource reconcile; operand rejection,

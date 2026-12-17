@@ -301,6 +301,8 @@ Anyone in it who can create OADP custom resources (DPA, DPT, CloudStorage) can p
 This includes `edit` holders, because OLMv0 folds the OADP CRDs into the built-in `edit` role (CVE-2026-133354).
 The exposure is wider than OADP CR creators: any pod in the namespace can run as the tenant `velero` ServiceAccount, so anyone who can create pods there can use this access.
 See [tenant-trust-model.md](tenant-trust-model.md) for the full argument and the explicit-RBAC escape hatch.
+CloudStorage and DPT reconcile in the operator pod, so a web-identity token path in a tenant `creationSecret` would resolve to the operator's own token.
+In tenant namespaces the operator must refuse `web_identity_token_file`, `external_account`, and federated-token credentials outright, not merely skip the standardized STS flow; Velero/BSL STS is unaffected because the tenant velero pod carries a projected token for `system:serviceaccount:<ns>:velero`, and per-tenant STS via TokenRequest on the tenant `velero` ServiceAccount is a possible follow-up.
 
 Allowlist semantics:
 
