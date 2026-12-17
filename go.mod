@@ -194,8 +194,8 @@ require (
 	sigs.k8s.io/yaml v1.4.0 // indirect
 )
 
-replace github.com/vmware-tanzu/velero => github.com/openshift/velero v0.10.2-0.20261023033737-872792ffd31c
+replace github.com/vmware-tanzu/velero => github.com/openshift/velero v0.10.2-0.20261216112205-b18cdc4c91df
 
-replace github.com/kopia/kopia => github.com/migtools/kopia v0.0.0-20261021190709-cac232fd9119
+replace github.com/kopia/kopia => github.com/migtools/kopia v0.0.0-20261216075058-2daf5dc75808
 
 exclude github.com/kcp-dev/kcp/sdk v0.0.0-00010101000000-000000000000
