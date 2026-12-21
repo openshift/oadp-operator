@@ -422,6 +422,13 @@ type PodConfig struct {
 	// priorityClassName defines the PriorityClass name to be applied to the pod
 	// +optional
 	PriorityClassName string `json:"priorityClassName,omitempty"`
+	// hostAliases defines the list of hosts and IPs to be injected into the pod's /etc/hosts file.
+	// Use it when a hostname, such as the backup storage location endpoint, must resolve to a
+	// specific IP address that is not resolvable through the cluster DNS.
+	// HostAliases set on the node-agent podConfig are also inherited by the data mover and
+	// file system backup pods created by node-agent.
+	// +optional
+	HostAliases []corev1.HostAlias `json:"hostAliases,omitempty"`
 }
 
 type NodeAgentCommonFields struct {

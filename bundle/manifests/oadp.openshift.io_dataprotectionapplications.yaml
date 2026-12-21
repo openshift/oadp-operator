@@ -761,6 +761,31 @@ spec:
                                   - name
                                 type: object
                               type: array
+                            hostAliases:
+                              description: |-
+                                hostAliases defines the list of hosts and IPs to be injected into the pod's /etc/hosts file.
+                                Use it when a hostname, such as the backup storage location endpoint, must resolve to a
+                                specific IP address that is not resolvable through the cluster DNS.
+                                HostAliases set on the node-agent podConfig are also inherited by the data mover and
+                                file system backup pods created by node-agent.
+                              items:
+                                description: |-
+                                  HostAlias holds the mapping between IP and hostnames that will be injected as an entry in the
+                                  pod's hosts file.
+                                properties:
+                                  hostnames:
+                                    description: Hostnames for the above IP address.
+                                    items:
+                                      type: string
+                                    type: array
+                                    x-kubernetes-list-type: atomic
+                                  ip:
+                                    description: IP address of the host file entry.
+                                    type: string
+                                required:
+                                  - ip
+                                type: object
+                              type: array
                             labels:
                               additionalProperties:
                                 type: string
@@ -1208,6 +1233,31 @@ spec:
                                     type: object
                                 required:
                                   - name
+                                type: object
+                              type: array
+                            hostAliases:
+                              description: |-
+                                hostAliases defines the list of hosts and IPs to be injected into the pod's /etc/hosts file.
+                                Use it when a hostname, such as the backup storage location endpoint, must resolve to a
+                                specific IP address that is not resolvable through the cluster DNS.
+                                HostAliases set on the node-agent podConfig are also inherited by the data mover and
+                                file system backup pods created by node-agent.
+                              items:
+                                description: |-
+                                  HostAlias holds the mapping between IP and hostnames that will be injected as an entry in the
+                                  pod's hosts file.
+                                properties:
+                                  hostnames:
+                                    description: Hostnames for the above IP address.
+                                    items:
+                                      type: string
+                                    type: array
+                                    x-kubernetes-list-type: atomic
+                                  ip:
+                                    description: IP address of the host file entry.
+                                    type: string
+                                required:
+                                  - ip
                                 type: object
                               type: array
                             labels:
@@ -1812,6 +1862,31 @@ spec:
                                     type: object
                                 required:
                                   - name
+                                type: object
+                              type: array
+                            hostAliases:
+                              description: |-
+                                hostAliases defines the list of hosts and IPs to be injected into the pod's /etc/hosts file.
+                                Use it when a hostname, such as the backup storage location endpoint, must resolve to a
+                                specific IP address that is not resolvable through the cluster DNS.
+                                HostAliases set on the node-agent podConfig are also inherited by the data mover and
+                                file system backup pods created by node-agent.
+                              items:
+                                description: |-
+                                  HostAlias holds the mapping between IP and hostnames that will be injected as an entry in the
+                                  pod's hosts file.
+                                properties:
+                                  hostnames:
+                                    description: Hostnames for the above IP address.
+                                    items:
+                                      type: string
+                                    type: array
+                                    x-kubernetes-list-type: atomic
+                                  ip:
+                                    description: IP address of the host file entry.
+                                    type: string
+                                required:
+                                  - ip
                                 type: object
                               type: array
                             labels:

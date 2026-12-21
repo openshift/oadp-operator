@@ -634,6 +634,7 @@ type TestBuiltVeleroDeploymentOptions struct {
 	nodeSelector      map[string]string
 	loadAffinity      []corev1.NodeSelectorTerm
 	priorityClassName string
+	hostAliases       []corev1.HostAlias
 }
 
 func createTestBuiltVeleroDeployment(options TestBuiltVeleroDeploymentOptions) *appsv1.Deployment {
@@ -789,6 +790,10 @@ func createTestBuiltVeleroDeployment(options TestBuiltVeleroDeploymentOptions) *
 
 	if len(options.priorityClassName) > 0 {
 		testBuiltVeleroDeployment.Spec.Template.Spec.PriorityClassName = options.priorityClassName
+	}
+
+	if options.hostAliases != nil {
+		testBuiltVeleroDeployment.Spec.Template.Spec.HostAliases = options.hostAliases
 	}
 
 	return testBuiltVeleroDeployment
@@ -2499,6 +2504,133 @@ func TestDPAReconciler_buildVeleroDeployment(t *testing.T) {
 						{Name: "ndots", Value: ptr.To("2")},
 						{Name: "edns0"},
 					},
+				},
+				args: []string{
+					defaultFileSystemBackupTimeout,
+					defaultRestoreResourcePriorities,
+					defaultDisableInformerCache,
+				},
+			}),
+		},
+		{
+			name: "valid DPA CR with hostAliases, Velero Deployment is built with hostAliases",
+			dpa: createTestDpaWith(
+				nil,
+				oadpv1alpha1.DataProtectionApplicationSpec{
+					Configuration: &oadpv1alpha1.ApplicationConfig{
+						Velero: &oadpv1alpha1.VeleroConfig{
+							PodConfig: &oadpv1alpha1.PodConfig{
+								HostAliases: []corev1.HostAlias{
+									{IP: "10.0.0.10", Hostnames: []string{"s3.example.com", "s3-alt.example.com"}},
+									{IP: "fd00::10", Hostnames: []string{"s3-v6.example.com"}},
+								},
+							},
+						},
+					},
+				},
+			),
+			veleroDeployment: testVeleroDeployment.DeepCopy(),
+			wantVeleroDeployment: createTestBuiltVeleroDeployment(TestBuiltVeleroDeploymentOptions{
+				hostAliases: []corev1.HostAlias{
+					{IP: "10.0.0.10", Hostnames: []string{"s3.example.com", "s3-alt.example.com"}},
+					{IP: "fd00::10", Hostnames: []string{"s3-v6.example.com"}},
+				},
+				args: []string{
+					defaultFileSystemBackupTimeout,
+					defaultRestoreResourcePriorities,
+					defaultDisableInformerCache,
+				},
+			}),
+		},
+		{
+			name: "valid DPA CR with hostAliases and PodDNS Policy/Config, Velero Deployment is built with both",
+			dpa: createTestDpaWith(
+				nil,
+				oadpv1alpha1.DataProtectionApplicationSpec{
+					Configuration: &oadpv1alpha1.ApplicationConfig{
+						Velero: &oadpv1alpha1.VeleroConfig{
+							PodConfig: &oadpv1alpha1.PodConfig{
+								HostAliases: []corev1.HostAlias{
+									{IP: "10.0.0.10", Hostnames: []string{"s3.example.com"}},
+								},
+							},
+						},
+					},
+					PodDnsPolicy: "None",
+					PodDnsConfig: corev1.PodDNSConfig{
+						Nameservers: []string{"172.30.0.10"},
+					},
+				},
+			),
+			veleroDeployment: testVeleroDeployment.DeepCopy(),
+			wantVeleroDeployment: createTestBuiltVeleroDeployment(TestBuiltVeleroDeploymentOptions{
+				hostAliases: []corev1.HostAlias{
+					{IP: "10.0.0.10", Hostnames: []string{"s3.example.com"}},
+				},
+				dnsPolicy: corev1.DNSNone,
+				dnsConfig: &corev1.PodDNSConfig{
+					Nameservers: []string{"172.30.0.10"},
+				},
+				args: []string{
+					defaultFileSystemBackupTimeout,
+					defaultRestoreResourcePriorities,
+					defaultDisableInformerCache,
+				},
+			}),
+		},
+		{
+			name: "valid DPA CR without hostAliases, hostAliases patched directly on the Velero Deployment are removed",
+			dpa: createTestDpaWith(
+				nil,
+				oadpv1alpha1.DataProtectionApplicationSpec{
+					Configuration: &oadpv1alpha1.ApplicationConfig{
+						Velero: &oadpv1alpha1.VeleroConfig{
+							PodConfig: &oadpv1alpha1.PodConfig{},
+						},
+					},
+				},
+			),
+			veleroDeployment: func() *appsv1.Deployment {
+				deployment := testVeleroDeployment.DeepCopy()
+				deployment.Spec.Template.Spec.HostAliases = []corev1.HostAlias{
+					{IP: "10.0.0.99", Hostnames: []string{"stale.example.com"}},
+				}
+				return deployment
+			}(),
+			wantVeleroDeployment: createTestBuiltVeleroDeployment(TestBuiltVeleroDeploymentOptions{
+				args: []string{
+					defaultFileSystemBackupTimeout,
+					defaultRestoreResourcePriorities,
+					defaultDisableInformerCache,
+				},
+			}),
+		},
+		{
+			name: "valid DPA CR with hostAliases, hostAliases patched directly on the Velero Deployment are replaced",
+			dpa: createTestDpaWith(
+				nil,
+				oadpv1alpha1.DataProtectionApplicationSpec{
+					Configuration: &oadpv1alpha1.ApplicationConfig{
+						Velero: &oadpv1alpha1.VeleroConfig{
+							PodConfig: &oadpv1alpha1.PodConfig{
+								HostAliases: []corev1.HostAlias{
+									{IP: "10.0.0.10", Hostnames: []string{"s3.example.com"}},
+								},
+							},
+						},
+					},
+				},
+			),
+			veleroDeployment: func() *appsv1.Deployment {
+				deployment := testVeleroDeployment.DeepCopy()
+				deployment.Spec.Template.Spec.HostAliases = []corev1.HostAlias{
+					{IP: "10.0.0.99", Hostnames: []string{"stale.example.com"}},
+				}
+				return deployment
+			}(),
+			wantVeleroDeployment: createTestBuiltVeleroDeployment(TestBuiltVeleroDeploymentOptions{
+				hostAliases: []corev1.HostAlias{
+					{IP: "10.0.0.10", Hostnames: []string{"s3.example.com"}},
 				},
 				args: []string{
 					defaultFileSystemBackupTimeout,

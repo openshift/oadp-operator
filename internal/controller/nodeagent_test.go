@@ -260,6 +260,7 @@ type TestBuiltNodeAgentDaemonSetOptions struct {
 	nodeSelector            map[string]string
 	disableFsBackup         *bool
 	priorityClassName       string
+	hostAliases             []corev1.HostAlias
 }
 
 func createTestBuiltNodeAgentDaemonSet(options TestBuiltNodeAgentDaemonSetOptions) *appsv1.DaemonSet {
@@ -570,6 +571,10 @@ func createTestBuiltNodeAgentDaemonSet(options TestBuiltNodeAgentDaemonSetOption
 
 	if options.dnsConfig != nil {
 		testBuiltNodeAgentDaemonSet.Spec.Template.Spec.DNSConfig = options.dnsConfig
+	}
+
+	if options.hostAliases != nil {
+		testBuiltNodeAgentDaemonSet.Spec.Template.Spec.HostAliases = options.hostAliases
 	}
 
 	if options.dataMoverPrepareTimeout != nil {
@@ -1585,6 +1590,120 @@ func TestDPAReconciler_buildNodeAgentDaemonset(t *testing.T) {
 					},
 				},
 			}),
+		},
+		{
+			name: "valid DPA CR with hostAliases, NodeAgent DaemonSet is built with hostAliases",
+			dpa: createTestDpaWith(
+				map[string]string{common.UnsupportedNodeAgentServerArgsAnnotation: ""},
+				oadpv1alpha1.DataProtectionApplicationSpec{
+					Configuration: &oadpv1alpha1.ApplicationConfig{
+						Velero: &oadpv1alpha1.VeleroConfig{},
+						NodeAgent: &oadpv1alpha1.NodeAgentConfig{
+							NodeAgentCommonFields: oadpv1alpha1.NodeAgentCommonFields{
+								PodConfig: &oadpv1alpha1.PodConfig{
+									HostAliases: []corev1.HostAlias{
+										{IP: "10.0.0.10", Hostnames: []string{"s3.example.com", "s3-alt.example.com"}},
+										{IP: "fd00::10", Hostnames: []string{"s3-v6.example.com"}},
+									},
+								},
+							},
+							UploaderType: "kopia",
+						},
+					},
+				},
+			),
+			clientObjects:      []client.Object{testGenericInfrastructure},
+			nodeAgentDaemonSet: testNodeAgentDaemonSet.DeepCopy(),
+			wantNodeAgentDaemonSet: createTestBuiltNodeAgentDaemonSet(TestBuiltNodeAgentDaemonSetOptions{
+				hostAliases: []corev1.HostAlias{
+					{IP: "10.0.0.10", Hostnames: []string{"s3.example.com", "s3-alt.example.com"}},
+					{IP: "fd00::10", Hostnames: []string{"s3-v6.example.com"}},
+				},
+			}),
+		},
+		{
+			name: "valid DPA CR with hostAliases and PodDNS Policy/Config, NodeAgent DaemonSet is built with both",
+			dpa: createTestDpaWith(
+				map[string]string{common.UnsupportedNodeAgentServerArgsAnnotation: ""},
+				oadpv1alpha1.DataProtectionApplicationSpec{
+					Configuration: &oadpv1alpha1.ApplicationConfig{
+						Velero: &oadpv1alpha1.VeleroConfig{},
+						NodeAgent: &oadpv1alpha1.NodeAgentConfig{
+							NodeAgentCommonFields: oadpv1alpha1.NodeAgentCommonFields{
+								PodConfig: &oadpv1alpha1.PodConfig{
+									HostAliases: []corev1.HostAlias{
+										{IP: "10.0.0.10", Hostnames: []string{"s3.example.com"}},
+									},
+								},
+							},
+							UploaderType: "kopia",
+						},
+					},
+					PodDnsPolicy: "None",
+					PodDnsConfig: corev1.PodDNSConfig{
+						Nameservers: []string{"172.30.0.10"},
+					},
+				},
+			),
+			clientObjects:      []client.Object{testGenericInfrastructure},
+			nodeAgentDaemonSet: testNodeAgentDaemonSet.DeepCopy(),
+			wantNodeAgentDaemonSet: createTestBuiltNodeAgentDaemonSet(TestBuiltNodeAgentDaemonSetOptions{
+				hostAliases: []corev1.HostAlias{
+					{IP: "10.0.0.10", Hostnames: []string{"s3.example.com"}},
+				},
+				dnsPolicy: corev1.DNSNone,
+				dnsConfig: &corev1.PodDNSConfig{
+					Nameservers: []string{"172.30.0.10"},
+				},
+			}),
+		},
+		{
+			name: "valid DPA CR without podConfig, hostAliases patched directly on the NodeAgent DaemonSet are removed",
+			dpa: createTestDpaWith(
+				map[string]string{common.UnsupportedNodeAgentServerArgsAnnotation: ""},
+				oadpv1alpha1.DataProtectionApplicationSpec{
+					Configuration: &oadpv1alpha1.ApplicationConfig{
+						Velero: &oadpv1alpha1.VeleroConfig{},
+						NodeAgent: &oadpv1alpha1.NodeAgentConfig{
+							NodeAgentCommonFields: oadpv1alpha1.NodeAgentCommonFields{},
+							UploaderType:          "kopia",
+						},
+					},
+				},
+			),
+			clientObjects: []client.Object{testGenericInfrastructure},
+			nodeAgentDaemonSet: func() *appsv1.DaemonSet {
+				ds := testNodeAgentDaemonSet.DeepCopy()
+				ds.Spec.Template.Spec.HostAliases = []corev1.HostAlias{
+					{IP: "10.0.0.99", Hostnames: []string{"stale.example.com"}},
+				}
+				return ds
+			}(),
+			wantNodeAgentDaemonSet: createTestBuiltNodeAgentDaemonSet(TestBuiltNodeAgentDaemonSetOptions{}),
+		},
+		{
+			name: "valid DPA CR with velero hostAliases only, NodeAgent DaemonSet is built without hostAliases",
+			dpa: createTestDpaWith(
+				map[string]string{common.UnsupportedNodeAgentServerArgsAnnotation: ""},
+				oadpv1alpha1.DataProtectionApplicationSpec{
+					Configuration: &oadpv1alpha1.ApplicationConfig{
+						Velero: &oadpv1alpha1.VeleroConfig{
+							PodConfig: &oadpv1alpha1.PodConfig{
+								HostAliases: []corev1.HostAlias{
+									{IP: "10.0.0.10", Hostnames: []string{"s3.example.com"}},
+								},
+							},
+						},
+						NodeAgent: &oadpv1alpha1.NodeAgentConfig{
+							NodeAgentCommonFields: oadpv1alpha1.NodeAgentCommonFields{},
+							UploaderType:          "kopia",
+						},
+					},
+				},
+			),
+			clientObjects:          []client.Object{testGenericInfrastructure},
+			nodeAgentDaemonSet:     testNodeAgentDaemonSet.DeepCopy(),
+			wantNodeAgentDaemonSet: createTestBuiltNodeAgentDaemonSet(TestBuiltNodeAgentDaemonSetOptions{}),
 		},
 		{
 			name: "valid DPA CR with LoadConcurrency, NodeAgent DaemonSet is built with pointer to the config map",
