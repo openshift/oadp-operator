@@ -131,10 +131,11 @@ var _ = ginkgo.Describe("CloudStorage Controller", func() {
 			Build()
 
 		reconciler = &CloudStorageReconciler{
-			Client:        fakeClient,
-			Scheme:        scheme,
-			Log:           logr.Discard(),
-			EventRecorder: eventRecorder,
+			Client:            fakeClient,
+			Scheme:            scheme,
+			Log:               logr.Discard(),
+			EventRecorder:     eventRecorder,
+			OperatorNamespace: testNamespace,
 		}
 	})
 
@@ -571,10 +572,11 @@ func TestCloudStorageDeletion(t *testing.T) {
 
 			// Create reconciler
 			reconciler := &CloudStorageReconciler{
-				Client:        fakeClient,
-				Scheme:        scheme,
-				Log:           logr.Discard(),
-				EventRecorder: eventRecorder,
+				Client:            fakeClient,
+				Scheme:            scheme,
+				Log:               logr.Discard(),
+				EventRecorder:     eventRecorder,
+				OperatorNamespace: tt.cloudStorage.Namespace,
 			}
 
 			// Run reconciliation
@@ -695,10 +697,11 @@ func TestCloudStorageCreation(t *testing.T) {
 
 			// Create reconciler
 			reconciler := &CloudStorageReconciler{
-				Client:        fakeClient,
-				Scheme:        scheme,
-				Log:           logr.Discard(),
-				EventRecorder: eventRecorder,
+				Client:            fakeClient,
+				Scheme:            scheme,
+				Log:               logr.Discard(),
+				EventRecorder:     eventRecorder,
+				OperatorNamespace: tt.cloudStorage.Namespace,
 			}
 
 			// Run reconciliation

@@ -58,6 +58,9 @@ type DataProtectionApplicationReconciler struct {
 	EventRecorder     record.EventRecorder
 	dpa               *oadpv1alpha1.DataProtectionApplication
 	ClusterWideClient client.Client
+	// OperatorNamespace is the namespace the operator is installed in. Only
+	// DataProtectionApplications in this namespace are reconciled.
+	OperatorNamespace string
 }
 
 var debugMode = os.Getenv("DEBUG") == "true"
@@ -91,6 +94,13 @@ func (r *DataProtectionApplicationReconciler) Reconcile(ctx context.Context, req
 	// Set reconciler context + name
 	r.Context = ctx
 	r.NamespacedName = req.NamespacedName
+
+	if !isOperatorNamespace(req.Namespace, r.OperatorNamespace) {
+		logger.V(1).Info("Ignoring DataProtectionApplication outside the operator namespace",
+			"operatorNamespace", r.OperatorNamespace)
+		return result, nil
+	}
+
 	r.dpa = &oadpv1alpha1.DataProtectionApplication{}
 
 	if err := r.Get(ctx, req.NamespacedName, r.dpa); err != nil {
