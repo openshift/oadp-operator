@@ -1059,9 +1059,10 @@ func TestReconcile(t *testing.T) {
 			k8sClient := builder.Build()
 
 			reconciler := &DataProtectionTestReconciler{
-				Client: k8sClient,
-				Scheme: scheme,
-				Log:    logr.Discard(),
+				Client:            k8sClient,
+				Scheme:            scheme,
+				Log:               logr.Discard(),
+				OperatorNamespace: "openshift-adp",
 			}
 
 			req := ctrl.Request{
@@ -1132,6 +1133,7 @@ func TestRunSnapshotTests(t *testing.T) {
 		{
 			name: "multiple snapshot tests with valid config",
 			dpt: &oadpv1alpha1.DataProtectionTest{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "openshift-adp"},
 				Spec: oadpv1alpha1.DataProtectionTestSpec{
 					CSIVolumeSnapshotTestConfigs: []oadpv1alpha1.CSIVolumeSnapshotTestConfig{
 						{
@@ -1169,6 +1171,7 @@ func TestRunSnapshotTests(t *testing.T) {
 				Client:            fakeClient,
 				ClusterWideClient: fakeClient,
 				Log:               logr.Discard(),
+				OperatorNamespace: "openshift-adp",
 			}
 
 			err := reconciler.runSnapshotTests(ctx, tt.dpt)
