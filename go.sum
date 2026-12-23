@@ -707,8 +707,8 @@ github.com/matttproud/golang_protobuf_extensions v1.0.2-0.20181231171920-c182aff
 github.com/mfridman/tparse v0.18.0 h1:wh6dzOKaIwkUGyKgOntDW4liXSo37qg5AXbIhkMV3vE=
 github.com/mfridman/tparse v0.18.0/go.mod h1:gEvqZTuCgEhPbYk/2lS3Kcxg1GmTxxU7kTC8DvP0i/A=
 github.com/miekg/dns v1.0.14/go.mod h1:W1PPwlIAgtquWBMBEV9nkV9Cazfe8ScdGz/Lj7v3Nrg=
-github.com/migtools/kopia v0.0.0-20261211154955-edc0f1c343b1 h1:ZBJSiYApwurn0DQcrwbTG/eiZzp/IW3Pjtgm2gvQ6nA=
-github.com/migtools/kopia v0.0.0-20261211154955-edc0f1c343b1/go.mod h1:QGnAxud7xI68p+5b4+V6S2jVcbKC27jd+M2f0VsHWJI=
+github.com/migtools/kopia v0.0.0-20261222080905-3617826146f6 h1:TFxpZr0MaDf1iK5KzMssgwobUPjjtJspaJqAKJC288Y=
+github.com/migtools/kopia v0.0.0-20261222080905-3617826146f6/go.mod h1:Kfs3RQHUXJNb8UXS/qiAUHP/KfvThPooNfh6bwZ1kAU=
 github.com/mikefarah/yq/v3 v3.0.0-20201202084205-8846255d1c37/go.mod h1:dYWq+UWoFCDY1TndvFUQuhBbIYmZpjreC8adEAx93zE=
 github.com/minio/crc64nvme v1.1.0 h1:e/tAguZ+4cw32D+IO/8GSf5UVr9y+3eJcxZI2WOO/7Q=
 github.com/minio/crc64nvme v1.1.0/go.mod h1:eVfm2fAzLlxMdUGc0EEBGSMmPwmXD5XiNRpnu9J3bvg=
@@ -782,8 +782,8 @@ github.com/openshift/api v0.0.0-20240524162738-d899f8877d22 h1:AW8KUN4k7qR2egrCC
 github.com/openshift/api v0.0.0-20240524162738-d899f8877d22/go.mod h1:7Hm1kLJGxWT6eysOpD2zUztdn+w91eiERn6KtI5o9aw=
 github.com/openshift/hypershift/api v0.0.0-20241128081537-8326d865eaf5 h1:z8AkPjlJ/CPqED/EPtlgQKYEt8+Edc30ZR8eQWOEigA=
 github.com/openshift/hypershift/api v0.0.0-20241128081537-8326d865eaf5/go.mod h1:3UlUlywmXBCEMF3GACTvMAOvv2lU5qzUDvTYFXeGbKU=
-github.com/openshift/velero v0.10.2-0.20261217000130-73b13c16347c h1:c+TW+Gm97P0MBhC3w8bhf/7vHMOBbYD/lc5Ta5epcuE=
-github.com/openshift/velero v0.10.2-0.20261217000130-73b13c16347c/go.mod h1:WyGUt9vudQk/ziT2v+nXFn7gk0HORVRSCwhhtb85N5Q=
+github.com/openshift/velero v0.10.2-0.20261222212854-7bdf64a48197 h1:12oJYKW/zGCQw61jAugyOEmYtsUW/Qj90kf6odNcszY=
+github.com/openshift/velero v0.10.2-0.20261222212854-7bdf64a48197/go.mod h1:UTftLkVq4xfentsvH9eN0HPkaD3lHSXA8KE+LqUOxXs=
 github.com/opentracing/opentracing-go v1.1.0/go.mod h1:UkNAQd3GIcIGf0SeVgPpRdFStlNbqXla1AfSYxPUl2o=
 github.com/operator-framework/api v0.10.0/go.mod h1:tV0BUNvly7szq28ZPBXhjp1Sqg5yHCOeX19ui9K4vjI=
 github.com/operator-framework/api v0.10.7 h1:GlZJ6m+0WSVdSsSjTbhKKAvHXamWJXhwXHUhVwL8LBE=

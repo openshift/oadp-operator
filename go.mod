@@ -210,9 +210,9 @@ require (
 	sigs.k8s.io/structured-merge-diff/v4 v4.6.0 // indirect
 )
 
-replace github.com/vmware-tanzu/velero => github.com/openshift/velero v0.10.2-0.20261217000130-73b13c16347c
+replace github.com/vmware-tanzu/velero => github.com/openshift/velero v0.10.2-0.20261222212854-7bdf64a48197
 
-replace github.com/kopia/kopia => github.com/migtools/kopia v0.0.0-20261211154955-edc0f1c343b1
+replace github.com/kopia/kopia => github.com/migtools/kopia v0.0.0-20261222080905-3617826146f6
 
 replace github.com/kcp-dev/kcp/sdk v0.0.0-00010101000000-000000000000 => github.com/kcp-dev/kcp/sdk v0.27.1
 
